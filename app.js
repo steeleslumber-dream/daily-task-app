@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M');
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -176,7 +176,7 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items, favorites, meals, packing, gift_ideas] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices] = await Promise.all([
     run(db.from('members').select('user_id,display_name')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
@@ -185,9 +185,10 @@ async function load() {
     run(db.from('meals').select('*')),
     run(db.from('packing').select('*').order('created_at')),
     run(db.from('gift_ideas').select('*').order('created_at')),
+    run(db.from('prices').select('*')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas });
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -200,7 +201,7 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
@@ -840,7 +841,7 @@ db.auth.onAuthStateChange((event, session) => {
     if (user && recovering) return showNewPassword();
     if (user) return start().catch(() => toast('Could not load. Check your connection.'));
     if (channel) { db.removeChannel(channel); channel = null; }
-    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], packing: [], gift_ideas: [], who: '', filter: 'all', list: null, view: 'Today', draft: '' });
+    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], prices: [], packing: [], gift_ideas: [], who: '', filter: 'all', list: null, view: 'Today', draft: '' });
     document.querySelectorAll('dialog').forEach((d) => d.close());
     showSignIn();
   });

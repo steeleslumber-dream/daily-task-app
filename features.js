@@ -142,11 +142,12 @@ function favoriteBar(list) {
 // ---------- meal planner ----------
 const mealOn = (day) => state.meals.find((m) => m.day === day);
 
-async function addToGroceries(text) {
+async function addToGroceries(text, people = prefs.people) {
   const list = listSpaces().find((s) => s.kind === 'grocery');
   if (!list) return toast('No grocery list found.');
-  const have = new Set(state.items.filter((i) => i.space_id === list.id && !i.done_at).map((i) => i.title.toLowerCase()));
-  const titles = splitList(text).filter((t) => !have.has(t.toLowerCase()) && have.add(t.toLowerCase()));
+  const base = (t) => t.toLowerCase().replace(/ ×\d+$/, '');
+  const have = new Set(state.items.filter((i) => i.space_id === list.id && !i.done_at).map((i) => base(i.title)));
+  const titles = shoppingList(text, people).filter((t) => !have.has(base(t)) && have.add(base(t)));
   if (!titles.length) return toast('Those are already on the list.');
   await addMany(list.id, titles);
   toast(`Added ${titles.length} to ${list.name}`);
@@ -157,19 +158,24 @@ function editMeal(day) {
   const name = h('input', { value: meal?.name || '', maxlength: 200, required: true, placeholder: 'Tacos' });
   const ingredients = h('textarea', { rows: 6, maxlength: 3000, placeholder: 'One per line, or separated by commas' });
   ingredients.value = meal?.ingredients || '';
+  let people = meal?.people || prefs.people;
+  const prices = priceBox(() => ingredients.value, () => people);
+  ingredients.addEventListener('change', prices.draw);
   const reloadMeals = async () => { state.meals = await run(db.from('meals').select('*')); render(); };
   const save = async () => {
-    await run(db.from('meals').upsert({ day, name: name.value.trim(), ingredients: ingredients.value.trim() }));
+    await run(db.from('meals').upsert({ day, name: name.value.trim(), ingredients: ingredients.value.trim(), people }));
     await reloadMeals();
   };
   const form = h('form', { onsubmit: async (e) => { e.preventDefault(); await save(); d.close(); } },
     h('h2', {}, niceDay(day, { weekday: 'long', month: 'short', day: 'numeric' })),
     h('label', { class: 'field' }, 'Dinner', name),
+    h('label', { class: 'field' }, 'People eating', peopleInput(people, (n) => { people = n; prices.draw(); })),
     h('label', { class: 'field' }, 'Ingredients', ingredients),
+    prices.box,
     h('button', { class: 'primary' }, 'Save'),
     h('button', { type: 'button', class: 'secondary', onclick: async () => {
       if (!form.reportValidity()) return;
-      await save(); await addToGroceries(ingredients.value); d.close();
+      await save(); await addToGroceries(ingredients.value, people); d.close();
     } }, 'Save and add ingredients to Groceries'),
     h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); browseIdeas(day); } }, 'Browse meal ideas'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
