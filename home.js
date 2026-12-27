@@ -163,6 +163,7 @@ function moneyBody(month, shift) {
   const limits = ['Bills', ...SPENDING].map(budgetFor).filter((b) => b !== null);
   const budget = limits.length ? limits.reduce((a, b) => a + b, 0) : null;
   return [
+    !showingAll() && bankCard(),
     combined() && h('nav', { class: 'pills' }, ['Mine', 'Household'].map((n) => pill(n, state.moneyAll === (n === 'Household'), () => { state.moneyAll = n === 'Household'; render(); }))),
     h('section', { class: 'card' },
       h('div', { class: 'month' },

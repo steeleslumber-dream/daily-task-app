@@ -162,3 +162,4 @@ textarea{font:inherit;color:inherit;width:100%;border-radius:14px;border:1px sol
 .recipe{font-size:14px;font-weight:600}
 .recipe ul,.recipe ol{margin:6px 0 12px;padding-left:20px}
 .offline{white-space:nowrap}
+.bank .balance{font-size:32px;letter-spacing:-.02em}

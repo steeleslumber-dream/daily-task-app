@@ -217,6 +217,7 @@ async function start() {
   state.month ||= today().slice(0, 7);
   listen();
   render();
+  resumeBank();
 }
 
 const spaceOf = (item) => state.spaces.find((s) => s.id === item.space_id);
@@ -849,7 +850,7 @@ sync.onfail = (error) => toast(`A change could not be saved: ${error.message}`);
 db.auth.onAuthStateChange((event, session) => {
   // With no connection the sign-in cannot be renewed, but the saved copy can still be opened.
   const user = session?.user || storedUser();
-  if (event === 'SIGNED_OUT') forgetOffline();
+  if (event === 'SIGNED_OUT') { forgetOffline(); forgetBank(); localStorage.removeItem('plaidLink'); }
   const changed = user?.id !== state.user?.id;
   state.user = user;
   if (event === 'PASSWORD_RECOVERY') recovering = true;
