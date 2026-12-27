@@ -80,4 +80,4 @@ dialog form{display:flex;flex-direction:column;gap:14px}
 .row{padding-right:6px}
 .scroll h2{margin-top:8px}
 .check.mark{font-size:20px;color:var(--c)}
-.pills.wrap{flex-wrap:wrap;overflow:visible}.pills.wrap .pill{flex:none;height:36px}[hidden]{display:none!important}
+[hidden]{display:none!important}

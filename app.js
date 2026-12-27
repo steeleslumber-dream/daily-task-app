@@ -560,8 +560,10 @@ function calendarView() {
   });
   const dayRows = [...holidaysOn(state.day).map(holidayRow), ...eventsOn(state.day).map((i) => row(i)), ...day.map((i) => row(i)), ...previewsOn(state.day).map((i) => row(i, null, true))];
   const types = [['', 'All'], ...Object.entries(KINDS).map(([id, k]) => [id, k.plural]), ['task', 'Tasks']];
-  const typeBar = h('nav', { class: 'pills wrap', 'aria-label': 'Show upcoming by type' },
-    types.map(([id, label]) => pill(label, state.type === id, () => { state.type = id; render(); })));
+  const typeSelect = h('select', { onchange: () => { state.type = typeSelect.value; render(); } },
+    types.map(([id, label]) => h('option', { value: id }, id ? label : 'All types')));
+  typeSelect.value = state.type;
+  const typeBar = h('label', { class: 'field' }, 'Show', typeSelect);
   return {
     title: 'Calendar', sub: 'Everything at a glance',
     body: [h('div', { class: 'scroll' },
