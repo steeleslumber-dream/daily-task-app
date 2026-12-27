@@ -3,10 +3,10 @@
 // Read the address before the sign-in library clears it.
 let recovering = location.hash.includes('type=recovery');
 const linkError = new URLSearchParams(location.hash.slice(1)).get('error_description');
-const db = window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M');
+const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, recipes: [], chores: [], spending: [], budgets: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -17,7 +17,7 @@ function h(tag, props, ...kids) {
     else if (k === 'value') el.value = v;
     else el.setAttribute(k, v === true ? 'true' : v);
   }
-  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
   return el;
 }
 const pad = (n) => String(n).padStart(2, '0');
@@ -168,7 +168,7 @@ function showSetup() {
       if (error) throw error;
       await start();
     }],
-    ['Sign out', 'secondary', () => db.auth.signOut()],
+    ['Sign out', 'secondary', () => signOut()],
   ]);
 }
 
@@ -176,7 +176,7 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets] = await Promise.all([
     run(db.from('members').select('user_id,display_name')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
@@ -186,9 +186,13 @@ async function load() {
     run(db.from('packing').select('*').order('created_at')),
     run(db.from('gift_ideas').select('*').order('created_at')),
     run(db.from('prices').select('*')),
+    run(db.from('recipes').select('*').order('title')),
+    run(db.from('chores').select('*').order('created_at')),
+    run(db.from('spending').select('*').order('created_at')),
+    run(db.from('budgets').select('*')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices });
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -201,11 +205,12 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
 async function start() {
+  useOfflineStore(state.user.id);
   await load();
   if (!state.me) return showSetup();
   state.day ||= today();
@@ -423,6 +428,7 @@ function summaryOption(saved, endpoint) {
     h('div', { class: 'muted' }, 'Warnings and the forecast use your rounded weather location, saved with these settings.'));
 }
 async function signOut() {
+  if (sync.outbox.length && !confirm(`${sync.outbox.length} change(s) have not synced and will be lost. Sign out anyway?`)) return;
   try { await disablePush(); } catch {}
   await db.auth.signOut();
 }
@@ -691,6 +697,7 @@ function todayView() {
       state.showDone && done.map((i) => row(i)),
       h('h2', {}, 'Dinner'),
       mealLine(t, 'Tonight'),
+      choresDue().length > 0 && [h('h2', {}, 'Chores'), choresDue().map(choreRow)],
       h('h2', {}, 'Coming up this week'),
       week,
       !week.length && h('div', { class: 'muted' }, 'A quiet week.'),
@@ -764,19 +771,23 @@ function calendarView() {
 
 function listsView() {
   const lists = listSpaces();
-  if (!lists.some((s) => s.id === state.list)) state.list = lists[0]?.id || null;
+  if (state.list !== 'chores' && !lists.some((s) => s.id === state.list)) state.list = lists[0]?.id || null;
+  const chorePill = pill(`Chores ${choresDue().length}`, state.list === 'chores', () => { state.list = 'chores'; render(); });
   const items = state.items.filter((i) => i.space_id === state.list);
   const open = items.filter((i) => !i.done_at), got = items.filter((i) => i.done_at);
   const list = lists.find((s) => s.id === state.list);
+  const tabs = h('nav', { class: 'pills' }, lists.map((s) => pill(`${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`, s.id === state.list, () => { state.list = s.id; render(); })), chorePill);
+  if (state.list === 'chores') return { title: 'Lists', sub: 'Whose turn is it?', nodock: true, body: [tabs, h('div', { class: 'scroll' }, choresBody())] };
   return {
     title: 'Lists', sub: 'For the house',
     body: [
-      h('nav', { class: 'pills' }, lists.map((s) => pill(`${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`, s.id === state.list, () => { state.list = s.id; render(); }))),
+      tabs,
       h('div', { class: 'scroll' },
         list && favoriteBar(list),
         open.map((i) => row(i)),
         !items.length && h('div', { class: 'empty' }, 'This list is empty.'),
         got.map((i) => row(i)),
+        list?.kind === 'grocery' && h('button', { class: 'textbtn', onclick: () => addSpending('Groceries') }, 'Log what you spent'),
         got.length > 0 && h('button', { class: 'textbtn', onclick: async () => {
           if (!confirm(`Remove ${got.length} checked item(s) for everyone?`)) return;
           await run(db.from('items').delete().in('id', got.map((i) => i.id)));
@@ -812,10 +823,12 @@ function render() {
     } });
   $app.replaceChildren(...[
     h('header', {},
-      h('div', {}, h('div', { class: 'muted' }, niceDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', {}, v.title), h('div', { class: 'muted' }, v.sub)),
+      h('div', {}, h('div', { class: 'muted' }, niceDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', {}, v.title), h('div', { class: 'muted' }, v.sub),
+        (!navigator.onLine || sync.down || sync.outbox.length > 0) && h('div', { class: 'offline', role: 'status' },
+          [!navigator.onLine || sync.down ? 'Offline' : 'Syncing', sync.outbox.length && `${sync.outbox.length} change${sync.outbox.length > 1 ? 's' : ''} waiting`].filter(Boolean).join(' · '))),
       h('div', { class: 'head-right' }, v.ring, h('button', { class: 'icon', 'aria-label': 'Search', onclick: search }, '🔍'), h('button', { class: 'icon', 'aria-label': 'Settings', onclick: settings }, '⚙︎'))),
     ...v.body,
-    state.view !== 'Meals' && h('form', { class: 'dock', onsubmit: async (e) => {
+    state.view !== 'Meals' && !v.nodock && h('form', { class: 'dock', onsubmit: async (e) => {
       e.preventDefault();
       const text = state.draft;
       if (!text.trim()) return;
@@ -830,8 +843,13 @@ function render() {
 
 // ---------- boot ----------
 applyTheme();
+sync.onchange = () => { if (state.me) render(); };
+sync.onsynced = () => reload();
+sync.onfail = (error) => toast(`A change could not be saved: ${error.message}`);
 db.auth.onAuthStateChange((event, session) => {
-  const user = session?.user || null;
+  // With no connection the sign-in cannot be renewed, but the saved copy can still be opened.
+  const user = session?.user || storedUser();
+  if (event === 'SIGNED_OUT') forgetOffline();
   const changed = user?.id !== state.user?.id;
   state.user = user;
   if (event === 'PASSWORD_RECOVERY') recovering = true;
@@ -841,7 +859,7 @@ db.auth.onAuthStateChange((event, session) => {
     if (user && recovering) return showNewPassword();
     if (user) return start().catch(() => toast('Could not load. Check your connection.'));
     if (channel) { db.removeChannel(channel); channel = null; }
-    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], prices: [], packing: [], gift_ideas: [], who: '', filter: 'all', list: null, view: 'Today', draft: '' });
+    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], prices: [], packing: [], gift_ideas: [], recipes: [], chores: [], spending: [], budgets: [], who: '', filter: 'all', list: null, view: 'Today', draft: '' });
     document.querySelectorAll('dialog').forEach((d) => d.close());
     showSignIn();
   });

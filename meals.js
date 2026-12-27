@@ -82,7 +82,14 @@ function ourMeals() {
   }
   return [...seen.values()].slice(0, 30);
 }
-const ideasFor = (type) => type === 'Ours' ? ourMeals() : IDEAS[type] || [];
+const saved = (list) => list.map((r) => [r.title, r.ingredients]);
+// The household's own recipes come first within their kind.
+const ideasFor = (type) => {
+  if (type === 'Recipes') return saved(state.recipes);
+  if (type === 'Ours') return ourMeals();
+  const mine = saved(state.recipes.filter((r) => r.type === type));
+  return [...mine, ...(IDEAS[type] || []).filter(([name]) => !recipeFor(name))];
+};
 
 async function planMeal(day, name, ingredients, people) {
   await run(db.from('meals').upsert({ day, name, ingredients, people }));
@@ -98,35 +105,47 @@ function useIdea(name, ingredients, day) {
   const when = h('select', {}, days.map((d) => h('option', { value: d }, mealOn(d) ? `${dayName(d)} (replaces ${mealOn(d).name})` : dayName(d))));
   when.value = day || days.find((d) => !mealOn(d)) || days[0];
   let people = prefs.people;
-  const prices = priceBox(() => ingredients, () => people);
+  const recipe = recipeFor(name);
+  const method = h('div', { class: 'recipe' });
+  const drawMethod = () => recipe && method.replaceChildren(
+    h('h2', {}, `Ingredients for ${people}`),
+    h('ul', {}, recipeLines(recipe, people).split('\n').map((l) => h('li', {}, l))),
+    recipe.steps && h('h2', {}, 'Steps'),
+    recipe.steps && h('ol', {}, recipe.steps.split('\n').filter((l) => l.trim()).map((l) => h('li', {}, l.replace(/^\s*\d+[.)]\s+/, '')))));
+  drawMethod();
+  // A saved recipe's amounts follow the number of people.
+  const amounts = () => recipe ? recipeLines(recipe, people) : ingredients;
+  const prices = priceBox(amounts, () => people);
   const save = (shop) => async () => {
-    await planMeal(when.value, name, ingredients, people);
+    await planMeal(when.value, name, amounts(), people);
     d.close();
-    if (shop) await addToGroceries(ingredients, people); else toast(`${name} is on the plan`);
+    if (shop) await addToGroceries(amounts(), people); else toast(`${name} is on the plan`);
   };
   const d = sheet(h('div', { class: 'push' },
     h('h2', {}, name),
     h('div', { class: 'two' },
-      h('label', { class: 'field' }, 'People eating', peopleInput(people, (n) => { people = n; prices.draw(); })),
+      h('label', { class: 'field' }, 'People eating', peopleInput(people, (n) => { people = n; prices.draw(); drawMethod(); })),
       h('label', { class: 'field' }, 'Store', storeSelect(prefs.store, (s) => { prefs.store = s; prices.draw(); render(); }))),
+    recipe && method,
     prices.box,
     h('label', { class: 'field' }, 'Which night', when),
     ingredients && h('button', { type: 'button', class: 'primary', onclick: save(true) }, 'Plan it and add to Groceries'),
     h('button', { type: 'button', class: ingredients ? 'secondary' : 'primary', onclick: save(false) }, 'Just plan it'),
-    h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel')));
+    h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
+    h('button', { type: 'button', class: 'textbtn', onclick: () => { d.close(); editRecipe(recipe, { title: name, ingredients: splitList(ingredients).join('\n') }); } }, recipe ? 'Edit recipe' : 'Save to our recipes')));
 }
 
 function ideaList(type, day, before) {
   const list = ideasFor(type);
-  if (!list.length) return [h('div', { class: 'muted' }, 'Dinners you plan will show up here.')];
+  if (!list.length) return [h('div', { class: 'muted' }, type === 'Recipes' ? 'No recipes saved yet.' : 'Dinners you plan will show up here.')];
   return list.map(([name, ingredients]) => h('button', { type: 'button', class: 'idea', onclick: () => { before?.(); useIdea(name, ingredients, day); } },
-    h('span', { class: 'title' }, name, ingredients && h('em', {}, `about ${dollars(estimate(ingredients, prefs.people, prefs.store).checkout)}`)),
-    ingredients && h('span', { class: 'muted' }, ingredients)));
+    h('span', { class: 'title' }, recipeFor(name) ? `📖 ${name}` : name, ingredients && h('em', {}, `about ${dollars(estimate(recipeFor(name) ? recipeLines(recipeFor(name), prefs.people) : ingredients, prefs.people, prefs.store).checkout)}`)),
+    ingredients && h('span', { class: 'muted' }, splitList(ingredients).join(', '))));
 }
 
 function typeSelect(value, onchange) {
   const select = h('select', { 'aria-label': 'Kind of meal', onchange: () => onchange(select.value) },
-    Object.keys(IDEAS).map((t) => h('option', { value: t }, t)), h('option', { value: 'Ours' }, 'Our past dinners'));
+    Object.keys(IDEAS).map((t) => h('option', { value: t }, t)), h('option', { value: 'Recipes' }, 'Our recipes'), h('option', { value: 'Ours' }, 'Our past dinners'));
   select.value = value;
   return select;
 }
@@ -151,6 +170,7 @@ function tonightCard() {
     h('div', { class: 'find' },
       h('button', { class: 'primary', onclick: () => browseIdeas(t) }, meal ? 'Swap it' : 'Get ideas'),
       h('button', { class: 'secondary', onclick: () => editMeal(t) }, meal ? 'Edit' : 'Add my own')),
+    meal && recipeFor(meal.name) && h('button', { class: 'textbtn', onclick: () => useIdea(meal.name, meal.ingredients, t) }, '📖 View recipe'),
     meal?.ingredients && h('button', { class: 'textbtn', onclick: () => addToGroceries(meal.ingredients, meal.people || prefs.people) }, 'Add ingredients to Groceries'));
 }
 
@@ -178,6 +198,7 @@ function mealsView() {
           h('span', { class: 'plus', 'aria-hidden': 'true' }, meal ? '›' : '+'));
       })),
       h('h2', {}, 'Meal ideas'),
+      h('button', { class: 'secondary', onclick: () => editRecipe() }, '+ Add our own recipe'),
       h('label', { class: 'field' }, 'What sounds good?', typeSelect(state.mealType, (type) => { state.mealType = type; render(); })),
       ideaList(state.mealType))],
   };

@@ -151,3 +151,14 @@ textarea{font:inherit;color:inherit;width:100%;border-radius:14px;border:1px sol
 .stores .on{border:2px solid var(--accent)}
 .tag{flex:none;font-size:12px;font-weight:700;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted)}
 .tag.on{border-color:var(--accent);color:var(--accent)}
+.offline{display:inline-block;margin-top:4px;font-size:12px;font-weight:700;border:1px solid var(--accent);color:var(--accent);border-radius:999px;padding:2px 10px}
+.line-body{flex:1;min-width:0;text-align:left;display:flex;flex-direction:column}
+.line-body small{color:var(--muted);font-weight:600}
+.meter{display:flex;flex-direction:column;gap:4px}
+.meter .bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden}
+.meter .bar i{display:block;height:100%;background:var(--accent)}
+.meter.over .bar i{background:#e5484d}
+.meter.over small{color:#e5484d;font-weight:700}
+.recipe{font-size:14px;font-weight:600}
+.recipe ul,.recipe ol{margin:6px 0 12px;padding-left:20px}
+.offline{white-space:nowrap}

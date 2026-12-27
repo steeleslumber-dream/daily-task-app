@@ -153,20 +153,36 @@ const prefs = {
 const dollars = (n) => n < 1 ? 'under $1' : `$${Math.round(n)}`;
 const myPrice = (name, store) => state.prices.find((p) => p.store === store && p.item === name.toLowerCase());
 
+function packsFromAmount(text, pack) {
+  const found = text.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d*\.?\d+)\s*(lbs?|pounds?|oz|cans?|jars?|bottles?|bags?|box(?:es)?|packets?|dozen)?(?![a-z])/);
+  if (!found) return null;
+  const amount = found[1].split(/\s+/).reduce((a, part) => { const [x, y] = part.split('/'); return a + (y ? x / y : +x); }, 0);
+  const unit = (u) => (u || 'each').replace(/^pounds?$|^lbs$/, 'lb').replace(/^boxes$/, 'box').replace(/(can|jar|bottle|bag|packet)s$/, '$1');
+  // "8 oz bag" can be counted in ounces or in bags.
+  const words = pack.replace(/^[\d.]+\s*/, '').split(' '), size = parseFloat(pack) || 1;
+  if (unit(found[2]) === unit(words[0])) return amount / size;
+  return unit(found[2]) === unit(words[words.length - 1]) ? amount : null;
+}
+
 // One ingredient for this many people at this store. price is null when there is nothing to go on.
 function priceLine(name, people, store) {
-  const key = name.toLowerCase(), info = CATALOG[key] || CATALOG[`${key}s`] || CATALOG[key.replace(/s$/, '')];
-  const own = myPrice(name, store);
+  const text = name.toLowerCase();
+  // "2 lb ground beef" is still ground beef: fall back to the longest known ingredient inside the line.
+  const key = [text, `${text}s`, text.replace(/s$/, '')].find((k) => CATALOG[k])
+    || Object.keys(CATALOG).filter((k) => new RegExp(`(^|[^a-z])${k}(s|es)?($|[^a-z])`).test(text)).sort((a, b) => b.length - a.length)[0];
+  const info = CATALOG[key], item = key || text;
+  const own = myPrice(item, store);
   const price = own ? Number(own.price) : info ? info.price * STORES[store] : null;
-  const need = (info?.per4 ?? 1) * people / 4;
+  // An amount written in a recipe wins over the typical amount, when it is in the same unit as the package.
+  const need = info && packsFromAmount(text, info.pack) || (info?.per4 ?? 1) * people / 4;
   const packs = Math.max(1, Math.ceil(need - 0.001));
-  return { name, price, packs, pack: info?.pack, mine: !!own, used: price === null ? 0 : price * need, checkout: price === null ? 0 : price * packs };
+  return { name, item, price, packs, pack: info?.pack, mine: !!own, used: price === null ? 0 : price * need, checkout: price === null ? 0 : price * packs };
 }
 function estimate(ingredients, people, store) {
   const lines = splitList(ingredients || '').map((i) => priceLine(i, people, store));
   return { lines, used: lines.reduce((a, l) => a + l.used, 0), checkout: lines.reduce((a, l) => a + l.checkout, 0), missing: lines.filter((l) => l.price === null).length };
 }
-const shoppingList = (ingredients, people) => estimate(ingredients, people, prefs.store).lines.map((l) => l.packs > 1 ? `${l.name} ×${l.packs}` : l.name);
+const shoppingList = (ingredients, people) => estimate(ingredients, people, prefs.store).lines.map((l) => l.packs > 1 && !/^\d/.test(l.name) ? `${l.name} ×${l.packs}` : l.name);
 
 function peopleInput(value, onchange) {
   const input = h('input', { type: 'number', min: 1, max: 30, inputmode: 'numeric', value: String(value) });
@@ -182,7 +198,7 @@ function storeSelect(value, onchange) {
 // Enter the real shelf price once and every later estimate at that store uses it.
 function editPrice(line, store, done) {
   const input = h('input', { type: 'number', min: '0.01', max: '1000', step: '0.01', inputmode: 'decimal', value: line.price === null ? '' : line.price.toFixed(2) });
-  const item = line.name.toLowerCase();
+  const item = line.item;
   const reload = async () => { state.prices = await run(db.from('prices').select('*')); d.close(); done(); render(); };
   const d = sheet(h('form', { onsubmit: async (e) => {
     e.preventDefault();

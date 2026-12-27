@@ -166,7 +166,7 @@ function editMeal(day) {
   ingredients.value = meal?.ingredients || '';
   let people = meal?.people || prefs.people;
   const prices = priceBox(() => ingredients.value, () => people);
-  ingredients.addEventListener('change', prices.draw);
+  ingredients.addEventListener('input', prices.draw);
   const reloadMeals = async () => { state.meals = await run(db.from('meals').select('*')); render(); };
   const save = async () => {
     await run(db.from('meals').upsert({ day, name: name.value.trim(), ingredients: ingredients.value.trim(), people }));

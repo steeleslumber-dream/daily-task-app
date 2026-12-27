@@ -81,9 +81,11 @@ function billsView() {
   const unknown = [...unpaid, ...paid].filter((x) => x.bill.amount == null).length;
   const shift = (by) => () => { state.billMonth = iso(new Date(y, m - 1 + by, 1)).slice(0, 7); render(); };
   const stat = (label, value) => h('div', {}, h('div', { class: 'muted' }, label), h('b', {}, value));
+  const views = h('nav', { class: 'pills' }, ['Bills', 'Money'].map((n) => pill(n, state.moneyView === (n === 'Money'), () => { state.moneyView = n === 'Money'; render(); })));
+  if (state.moneyView) return { title: 'Money', sub: 'Bills and spending', nodock: true, body: [views, h('div', { class: 'scroll' }, moneyBody(month, shift))] };
   return {
     title: 'Bills', sub: unpaid.length ? `${unpaid.length} to pay` : 'All paid up',
-    body: [h('div', { class: 'scroll' },
+    body: [views, h('div', { class: 'scroll' },
       h('section', { class: 'card' },
         h('div', { class: 'month' },
           h('button', { class: 'icon', 'aria-label': 'Previous month', onclick: shift(-1) }, '‹'),
