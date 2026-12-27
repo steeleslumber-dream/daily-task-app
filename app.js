@@ -176,11 +176,28 @@ function parse(text) {
   return out;
 }
 
+// "milk, eggs, bread" or a pasted list becomes one item each. Commas inside numbers (1,000) stay put.
+function splitList(text) {
+  return text.split(/[\n;]+|,(?!\d{3}(?!\d))/)
+    .map((t) => t.replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+|\[[ x]?\]\s*)/i, '').trim().slice(0, 500))
+    .filter(Boolean);
+}
+async function addMany(spaceId, titles) {
+  const now = Date.now();
+  // Staggered times keep the items in the order they were typed.
+  const rows = titles.map((title, i) => ({ space_id: spaceId, title, created_at: new Date(now - i).toISOString() }));
+  const saved = await run(db.from('items').insert(rows).select());
+  state.items.unshift(...saved.sort((a, b) => b.created_at.localeCompare(a.created_at)));
+  render();
+  if (saved.length > 1) toast(`Added ${saved.length} items`);
+}
+
 async function addItem(text) {
   let row;
   if (state.view === 'Lists') {
-    if (!state.list) return;
-    row = { space_id: state.list, title: text.trim() };
+    const titles = splitList(text);
+    if (state.list && titles.length) await addMany(state.list, titles);
+    return;
   } else {
     const p = parse(text);
     const mine = (n) => taskSpaces().find((s) => s.name === n && s.owner_id === state.user.id);
@@ -363,7 +380,7 @@ function listsView() {
           reload();
         } }, 'Clear checked items')),
     ],
-    placeholder: `Add to ${list?.name || 'list'}…`,
+    placeholder: 'Milk, eggs, bread…',
   };
 }
 
@@ -377,8 +394,18 @@ function render() {
   const sameView = $app.dataset.view === state.view;
   $app.dataset.view = state.view;
   const v = { Today: todayView, Calendar: calendarView, Lists: listsView }[state.view]();
-  const input = h('input', { id: 'new', 'aria-label': 'New entry', placeholder: v.placeholder, value: state.draft, maxlength: 500, autocomplete: 'off', enterkeyhint: 'done',
-    oninput: (e) => { state.draft = e.target.value; } });
+  const input = h('input', { id: 'new', 'aria-label': 'New entry', placeholder: v.placeholder, value: state.draft, maxlength: state.view === 'Lists' ? 5000 : 500, autocomplete: 'off', enterkeyhint: 'done',
+    oninput: (e) => { state.draft = e.target.value; },
+    // A one-line box drops line breaks, so turn a pasted list's lines into commas first.
+    onpaste: (e) => {
+      const pasted = e.clipboardData.getData('text');
+      if (state.view !== 'Lists' || !/[\r\n]/.test(pasted.trim())) return;
+      e.preventDefault();
+      const box = e.target;
+      box.setRangeText(pasted.split(/[\r\n]+/).map((l) => l.trim().replace(/[,;]+$/, '')).filter(Boolean)
+        .map((l) => l.replace(/^(?:[-*•]|\d+[.)])\s+/, '')).join(', '), box.selectionStart, box.selectionEnd, 'end');
+      state.draft = box.value;
+    } });
   $app.replaceChildren(
     h('header', {},
       h('div', {}, h('div', { class: 'muted' }, niceDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', {}, v.title), h('div', { class: 'muted' }, v.sub)),
