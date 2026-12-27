@@ -3,7 +3,7 @@
 const db = window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M');
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '' };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '' };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -37,6 +37,17 @@ async function run(query) {
 }
 
 // ---------- repeating dates ----------
+// Types with an icon are events: shown on their day, never checked off. Bills are still tasks.
+const KINDS = {
+  birthday: { label: 'Birthday', plural: 'Birthdays', icon: '🎂' },
+  anniversary: { label: 'Anniversary', plural: 'Anniversaries', icon: '♥' },
+  vacation: { label: 'Vacation', plural: 'Vacations', icon: '🌴' },
+  holiday: { label: 'Holiday', plural: 'Holidays', icon: '🎉' },
+  appointment: { label: 'Appointment', plural: 'Appointments', icon: '📍' },
+  bill: { label: 'Bill', plural: 'Bills' },
+};
+// An event covers its repeat dates, or every day from its start to its end.
+const onDay = (i, day) => i.repeat ? occursOn(i, day) : day >= i.due_date && day <= (i.end_date || i.due_date);
 const REPEATS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
 // Count from the original date, so the 31st stays the 31st after a short month.
 function nthDate(anchor, rep, n) {
@@ -63,6 +74,34 @@ function nextAfter(item, day) {
     if (occursOn(item, iso(d))) return iso(d);
   }
   return null;
+}
+
+// ---------- US holidays (worked out here, so they are right every year) ----------
+function usHolidays(year) {
+  const on = (m, d) => iso(new Date(year, m - 1, d));
+  const nth = (m, weekday, n) => on(m, 1 + (weekday - new Date(year, m - 1, 1).getDay() + 7) % 7 + 7 * (n - 1));
+  const lastMonday = (m) => { const d = new Date(year, m, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return iso(d); };
+  const easter = () => { // Gregorian computus
+    const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+    const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+    const n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+    return on(Math.floor(n / 31), n % 31 + 1);
+  };
+  return [
+    [on(1, 1), "New Year's Day"], [nth(1, 1, 3), 'Martin Luther King Jr. Day'], [on(2, 14), "Valentine's Day"],
+    [nth(2, 1, 3), "Presidents' Day"], [on(3, 17), "St. Patrick's Day"], [easter(), 'Easter'],
+    [nth(5, 0, 2), "Mother's Day"], [lastMonday(5), 'Memorial Day'], [on(6, 19), 'Juneteenth'],
+    [nth(6, 0, 3), "Father's Day"], [on(7, 4), 'Independence Day'], [nth(9, 1, 1), 'Labor Day'],
+    [nth(10, 1, 2), "Columbus / Indigenous Peoples' Day"], [on(10, 31), 'Halloween'], [on(11, 11), 'Veterans Day'],
+    [nth(11, 4, 4), 'Thanksgiving'], [on(12, 24), 'Christmas Eve'], [on(12, 25), 'Christmas Day'], [on(12, 31), "New Year's Eve"],
+  ].map(([day, title]) => ({ day, title }));
+}
+const holidaysOn = (day) => usHolidays(Number(day.slice(0, 4))).filter((x) => x.day === day);
+function holidayRow(x) {
+  return h('div', { class: 'row holiday', style: '--c:var(--accent)' },
+    h('div', { class: 'check mark', 'aria-hidden': 'true' }, '🎉'),
+    h('div', { class: 'body' }, h('span', { class: 'title' }, x.title), h('span', { class: 'meta' }, 'US holiday')));
 }
 
 // ---------- theme ----------
@@ -197,19 +236,24 @@ async function toggle(item) {
 
 // Understands "#work", "today", "tomorrow" and times like "3pm" or "3:30 pm".
 function parse(text) {
-  const out = { title: text, space: null, date: null, time: null, starred: false, repeat: null, event: false };
+  const out = { title: text, space: null, date: null, time: null, starred: false, repeat: null, kind: null, end: null };
   out.title = out.title.replace(/(^|\s)!(?=\s|$)/, (m, sp) => { out.starred = true; return sp; });
   for (const s of taskSpaces().filter((x) => x.owner_id === state.user.id || x.shared)) {
     const re = new RegExp(`(^|\\s)#${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'i');
     if (!out.space && re.test(out.title)) { out.space = s; out.title = out.title.replace(re, ' '); }
   }
-  // "Mar 3" means the next March 3rd.
-  out.title = out.title.replace(/(^|\s)(?:on\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?=\s|$)/i, (m, sp, mon, num) => {
-    const month = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(mon.slice(0, 3).toLowerCase()) / 3;
-    let d = new Date(new Date().getFullYear(), month, Number(num));
-    if (iso(d) < today()) d = new Date(d.getFullYear() + 1, month, Number(num));
-    if (d.getMonth() !== month) return m;
-    out.date = iso(d); return sp;
+  // "Mar 3" means the next March 3rd. "Jun 10-17" or "Dec 28 to Jan 2" is a range.
+  const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+  const range = new RegExp(`(^|\\s)(?:on\\s+)?${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*(?:-|–|to|through)\\s*(?:${MONTH}\\s+)?(\\d{1,2})(?:st|nd|rd|th)?)?(?=\\s|$)`, 'i');
+  out.title = out.title.replace(range, (m, sp, mon, num, endMon, endNum) => {
+    const monthOf = (x) => 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(x.slice(0, 3).toLowerCase()) / 3;
+    const make = (year, month, day) => { const d = new Date(year, month, day); return d.getMonth() === month % 12 ? d : null; };
+    const month = monthOf(mon), last = endMon ? monthOf(endMon) : month, now = new Date().getFullYear();
+    const span = (year) => [make(year, month, Number(num)), endNum ? make(last < month ? year + 1 : year, last, Number(endNum)) : null];
+    let [from, to] = span(now);
+    if (from && iso(to || from) < today()) [from, to] = span(now + 1);
+    if (!from || (endNum && (!to || to < from))) return m;
+    out.date = iso(from); out.end = to && iso(to); return sp;
   });
   out.title = out.title.replace(/(^|\s)(today|tomorrow)(?=\s|$)/i, (m, sp, word) => {
     const d = new Date(); if (word.toLowerCase() === 'tomorrow') d.setDate(d.getDate() + 1);
@@ -225,9 +269,12 @@ function parse(text) {
     out.repeat = { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly', annually: 'yearly' }[k] || k;
     return '';
   });
-  // A birthday or anniversary repeats every year and needs no check-off (but "buy a ... for his birthday" is a task).
-  if (/(birthday|anniversary)$/i.test(out.title) && !/^(buy|get|order|plan|send|make|wrap|pick|shop|book)\b/i.test(out.title)) {
-    out.repeat ||= 'yearly'; out.event = true;
+  // Guess the type from the words. "Buy a ... for his birthday" stays an ordinary task.
+  if (!/^(buy|get|order|plan|send|make|wrap|pick|shop|book|schedule|call|cancel|pack)\b/i.test(out.title)) {
+    if (/(birthday|anniversary)$/i.test(out.title)) { out.kind = out.title.match(/(birthday|anniversary)$/i)[1].toLowerCase(); out.repeat ||= 'yearly'; }
+    else if (/\bvacation\b/i.test(out.title)) out.kind = 'vacation';
+    else if (/\b(appointment|appt)\b/i.test(out.title)) out.kind = 'appointment';
+    else if (/\bbill$/i.test(out.title)) out.kind = 'bill';
   }
   return out;
 }
@@ -259,7 +306,7 @@ async function addItem(text) {
     const mine = (n) => taskSpaces().find((s) => s.name === n && s.owner_id === state.user.id);
     const space = p.space || state.spaces.find((s) => s.id === state.filter && state.view === 'Today') || taskSpaces().find((s) => s.name === 'Home') || mine('Work') || taskSpaces()[0];
     if (!space) return;
-    row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred, repeat: p.repeat, is_event: p.event };
+    row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred, repeat: p.repeat, kind: p.kind, is_event: !!KINDS[p.kind]?.icon, end_date: p.end };
     if (state.view === 'Today' && state.filter !== 'all') state.filter = space.id;
     if (p.date && state.view === 'Today' && p.date > today()) toast(`Added for ${niceDay(p.date)}. See it in Calendar.`);
     else if (p.repeat) toast(`Repeats ${p.repeat}. Tap it to change.`);
@@ -347,17 +394,28 @@ function editItem(item) {
   const where = h('select', {}, choices); where.value = item.space_id;
   const date = h('input', { type: 'date', value: item.due_date || '' });
   const time = h('input', { type: 'time', value: (item.due_time || '').slice(0, 5) });
-  const repeat = h('select', { onchange: () => { date.required = !!repeat.value; } },
+  const repeat = h('select', { onchange: () => sync() },
     h('option', { value: '' }, 'Never'), Object.entries(REPEATS).map(([value, label]) => h('option', { value }, label)));
   repeat.value = item.repeat || '';
-  date.required = !!item.repeat;
-  const event = h('input', { type: 'checkbox' });
-  event.checked = !!item.is_event;
+  const kind = h('select', { onchange: () => {
+    if (['birthday', 'anniversary'].includes(kind.value) && !repeat.value) repeat.value = 'yearly';
+    sync();
+  } }, h('option', { value: '' }, 'Task'), Object.entries(KINDS).map(([value, k]) => h('option', { value }, k.label)));
+  kind.value = item.kind || '';
+  const end = h('input', { type: 'date', value: item.end_date || '' });
+  const endField = h('label', { class: 'field' }, 'Ends', end);
+  function sync() {
+    date.required = !!repeat.value || !!KINDS[kind.value]?.icon;
+    endField.hidden = kind.value !== 'vacation';
+    end.min = date.value;
+  }
+  date.addEventListener('input', sync);
+  sync();
   const d = sheet(h('form', { onsubmit: async (e) => {
     e.preventDefault();
     if (!title.value.trim()) return;
     const change = { title: title.value.trim(), space_id: where.value };
-    if (isTask) Object.assign(change, { due_date: date.value || null, due_time: time.value || null, repeat: repeat.value || null, is_event: !!repeat.value && event.checked });
+    if (isTask) Object.assign(change, { due_date: date.value || null, due_time: time.value || null, repeat: repeat.value || null, kind: kind.value || null, is_event: !!KINDS[kind.value]?.icon, end_date: kind.value === 'vacation' && date.value && end.value >= date.value ? end.value : null });
     if (change.is_event) change.done_at = null;
     await run(db.from('items').update(change).eq('id', item.id));
     d.close(); reload();
@@ -365,10 +423,11 @@ function editItem(item) {
     h('h2', {}, isTask ? 'Edit task' : 'Edit item'),
     h('label', { class: 'field' }, 'Title', title),
     h('label', { class: 'field' }, 'List', where),
+    isTask && h('label', { class: 'field' }, 'Type', kind),
     isTask && h('label', { class: 'field' }, 'Date', date),
+    isTask && endField,
     isTask && h('label', { class: 'field' }, 'Time', time),
     isTask && h('label', { class: 'field' }, 'Repeats', repeat),
-    isTask && h('label', {}, event, ' Birthday or anniversary (no check-off)'),
     h('button', { type: 'submit', class: 'primary' }, 'Save'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
     h('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -415,12 +474,12 @@ function row(item, extra, preview) {
   const s = spaceOf(item);
   const done = !!item.done_at && !preview;
   const fixed = preview || item.is_event;
-  const meta = [s.kind === 'tasks' && spaceLabel(s), extra, item.repeat && `↻ ${REPEATS[item.repeat]}`,
+  const meta = [s.kind === 'tasks' && spaceLabel(s), KINDS[item.kind]?.label, item.end_date && `${niceDay(item.due_date, { month: 'short', day: 'numeric' })} – ${niceDay(item.end_date, { month: 'short', day: 'numeric' })}`, extra, item.repeat && `↻ ${REPEATS[item.repeat]}`,
     item.due_time && niceTime(item.due_time),
     done && item.done_by && item.done_by !== state.user.id && `Done by ${nameOf(item.done_by)}`,
     !done && item.created_by && item.created_by !== state.user.id && `Added by ${nameOf(item.created_by)}`].filter(Boolean).join(' · ');
   return h('div', { class: done ? 'row done' : 'row', style: `--c:${colorOf(s)}` },
-    fixed ? h('div', { class: 'check mark', 'aria-hidden': 'true' }, item.is_event ? '♥' : '↻')
+    fixed ? h('div', { class: 'check mark', 'aria-hidden': 'true' }, item.is_event ? KINDS[item.kind]?.icon || '♥' : '↻')
       : h('button', { class: 'check', 'aria-label': (done ? 'Undo ' : 'Complete ') + item.title, onclick: () => toggle(item) }, h('span', {}, done ? '✓' : '')),
     h('button', { class: 'body', 'aria-label': 'Edit ' + item.title, onclick: () => editItem(item) },
       h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta)),
@@ -439,7 +498,7 @@ function todayView() {
   const shown = current.filter((i) => state.filter === 'all' || i.space_id === state.filter);
   const open = shown.filter((i) => !i.done_at).sort(byStarThenWhen);
   const done = shown.filter((i) => i.done_at);
-  const events = state.items.filter((i) => isTaskItem(i) && i.is_event && occursOn(i, t) && (state.filter === 'all' || i.space_id === state.filter));
+  const events = state.items.filter((i) => isTaskItem(i) && i.is_event && onDay(i, t) && (state.filter === 'all' || i.space_id === state.filter));
   const pct = shown.length ? done.length / shown.length : 0;
   const c = 2 * Math.PI * 36;
   const ring = h('div', { class: 'ring' },
@@ -472,31 +531,37 @@ function calendarView() {
   const tasks = state.items.filter((i) => isTaskItem(i) && i.due_date && !i.is_event);
   const events = state.items.filter((i) => isTaskItem(i) && i.is_event);
   const series = tasks.filter((i) => i.repeat && !i.done_at);
-  const eventsOn = (k) => events.filter((i) => occursOn(i, k));
+  const eventsOn = (k) => events.filter((i) => onDay(i, k));
   const previewsOn = (k) => series.filter((i) => k > i.due_date && k > today() && occursOn(i, k));
-  const busy = (k) => tasks.some((i) => !i.done_at && i.due_date === k) || eventsOn(k).length > 0 || previewsOn(k).length > 0;
+  const busy = (k) => tasks.some((i) => !i.done_at && i.due_date === k) || eventsOn(k).length > 0 || previewsOn(k).length > 0 || holidaysOn(k).length > 0;
   const shift = (by) => () => { state.month = iso(new Date(y, m - 1 + by, 1)).slice(0, 7); render(); };
   const cells = Array.from({ length: lead }, () => h('span'));
   for (let d = 1; d <= len; d++) {
     const k = `${state.month}-${pad(d)}`;
     const marked = busy(k);
     cells.push(h('button', { class: [marked && 'has', k === today() && 'today'].filter(Boolean).join(' '), 'aria-pressed': String(k === state.day),
-      'aria-label': niceDay(k, { month: 'long', day: 'numeric' }) + (marked ? ', has tasks' : ''), onclick: () => { state.day = k; render(); } }, String(d), h('i')));
+      'aria-label': niceDay(k, { month: 'long', day: 'numeric' }) + (marked ? ', has entries' : '') + holidaysOn(k).map((x) => `, ${x.title}`).join(''), onclick: () => { state.day = k; render(); } }, String(d), h('i')));
   }
   const day = tasks.filter((i) => i.due_date === state.day).sort(byStarThenWhen);
   // Upcoming: every dated task, plus the next time each birthday or repeating item comes around.
   const later = [
     ...tasks.filter((i) => !i.done_at && i.due_date > today()).map((item) => ({ item, day: item.due_date })),
-    ...events.map((item) => ({ item, day: nextAfter(item, today()) })),
+    ...events.map((item) => ({ item, day: item.repeat ? nextAfter(item, today()) : item.due_date > today() ? item.due_date : null })),
     ...series.filter((i) => i.due_date <= today()).map((item) => ({ item, day: nextAfter(item, today()), preview: true })),
-  ].filter((u) => u.day && u.day !== state.day)
-    .sort((a, b) => a.day.localeCompare(b.day) || !!b.item.starred - !!a.item.starred).slice(0, 50);
+    ...[0, 1].flatMap((n) => usHolidays(Number(today().slice(0, 4)) + n))
+      .filter((x) => x.day > today() && x.day <= nthDate(today(), 'yearly', 1))
+      .map((x) => ({ item: { kind: 'holiday' }, day: x.day, holiday: x })),
+  ].filter((u) => u.day && u.day !== state.day && (!state.type || (u.item.kind || 'task') === state.type))
+    .sort((a, b) => a.day.localeCompare(b.day) || !!b.item.starred - !!a.item.starred).slice(0, 80);
   const upcomingRows = [];
   later.forEach((u, n) => {
     if (u.day !== later[n - 1]?.day) upcomingRows.push(h('div', { class: 'muted' }, niceDay(u.day, { weekday: 'short', month: 'short', day: 'numeric', year: u.day.slice(0, 4) === today().slice(0, 4) ? undefined : 'numeric' })));
-    upcomingRows.push(row(u.item, null, u.preview));
+    upcomingRows.push(u.holiday ? holidayRow(u.holiday) : row(u.item, null, u.preview));
   });
-  const dayRows = [...eventsOn(state.day).map((i) => row(i)), ...day.map((i) => row(i)), ...previewsOn(state.day).map((i) => row(i, null, true))];
+  const dayRows = [...holidaysOn(state.day).map(holidayRow), ...eventsOn(state.day).map((i) => row(i)), ...day.map((i) => row(i)), ...previewsOn(state.day).map((i) => row(i, null, true))];
+  const types = [['', 'All'], ...Object.entries(KINDS).map(([id, k]) => [id, k.plural]), ['task', 'Tasks']];
+  const typeBar = h('nav', { class: 'pills wrap', 'aria-label': 'Show upcoming by type' },
+    types.map(([id, label]) => pill(label, state.type === id, () => { state.type = id; render(); })));
   return {
     title: 'Calendar', sub: 'Everything at a glance',
     body: [h('div', { class: 'scroll' },
@@ -511,8 +576,9 @@ function calendarView() {
       dayRows,
       !dayRows.length && h('div', { class: 'muted' }, 'Nothing planned. Add something below.'),
       h('h2', {}, 'Upcoming'),
+      typeBar,
       upcomingRows,
-      !later.length && h('div', { class: 'muted' }, 'Nothing else coming up.'))],
+      !later.length && h('div', { class: 'muted' }, state.type ? 'Nothing of this type coming up.' : 'Nothing else coming up.'))],
     placeholder: 'Add on this day…',
   };
 }
