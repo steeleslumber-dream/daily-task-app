@@ -76,19 +76,24 @@ function search() {
 }
 
 // ---------- shared checklist (packing lists and gift ideas) ----------
-function checklist(table, key, item, { title, note, hint }) {
+function checklist(table, key, item, { title, note, hint, sharing }) {
   const rows = h('div', { class: 'push' });
   const list = () => state[table].filter((r) => r[key] === item.id);
   const change = async (query) => { await run(query); state[table] = await run(db.from(table).select('*').order('created_at')); draw(); render(); };
-  const add = (titles) => titles.length && change(db.from(table).insert(titles.map((t) => ({ [key]: item.id, title: t.slice(0, 200) }))));
+  const add = (titles) => titles.length && change(db.from(table).insert(titles.map((t) => ({ [key]: item.id, title: t.slice(0, 200), ...(sharing && { shared: who.value === 'shared' }) }))));
+  const who = h('select', {}, h('option', { value: 'private' }, 'Only me'), h('option', { value: 'shared' }, 'Shared with household'));
   const input = h('input', { placeholder: hint, 'aria-label': 'Add', maxlength: 1000 });
   function draw() {
     const now = list();
     rows.replaceChildren(...now.map((r) => {
       const box = h('input', { type: 'checkbox', onchange: () => change(db.from(table).update({ checked: box.checked }).eq('id', r.id)) });
       box.checked = r.checked;
+      const mine = !sharing || r.user_id === state.user.id;
       return h('div', { class: r.checked ? 'check-line done' : 'check-line' }, h('label', {}, box, h('span', { class: 'title' }, r.title)),
-        h('button', { type: 'button', class: 'icon', 'aria-label': 'Remove ' + r.title, onclick: () => change(db.from(table).delete().eq('id', r.id)) }, '×'));
+        sharing && (mine
+          ? h('button', { type: 'button', class: r.shared ? 'tag on' : 'tag', 'aria-label': `${r.title} is ${r.shared ? 'shared' : 'private'}. Change`, onclick: () => change(db.from(table).update({ shared: !r.shared }).eq('id', r.id)) }, r.shared ? 'Shared' : 'Private')
+          : h('span', { class: 'tag' }, `From ${nameOf(r.user_id)}`)),
+        mine && h('button', { type: 'button', class: 'icon', 'aria-label': 'Remove ' + r.title, onclick: () => change(db.from(table).delete().eq('id', r.id)) }, '×'));
     }));
     if (!now.length) rows.append(h('div', { class: 'muted' }, 'Nothing here yet.'));
   }
@@ -102,12 +107,13 @@ function checklist(table, key, item, { title, note, hint }) {
   } }, h('option', { value: '' }, 'Choose a trip…'), earlier.map((i) => h('option', { value: i.id }, i.title)));
   const d = sheet(h('form', { onsubmit: (e) => { e.preventDefault(); add(splitList(input.value)); input.value = ''; } },
     h('h2', {}, title), note && h('div', { class: 'muted' }, note), rows,
+    sharing && h('label', { class: 'field' }, 'Who sees new ideas', who),
     h('div', { class: 'find' }, input, h('button', { class: 'secondary' }, 'Add')),
     earlier.length > 0 && h('label', { class: 'field' }, 'Copy from another trip', copy),
     h('button', { type: 'button', class: 'primary', onclick: () => d.close() }, 'Done')));
 }
 const packingList = (item) => checklist('packing', 'trip_id', item, { title: `🧳 ${item.title}`, hint: 'Socks, charger, sunscreen' });
-const giftIdeas = (item) => checklist('gift_ideas', 'item_id', item, { title: `🎁 ${item.title}`, note: 'Only you can see these in the app.', hint: 'Gift idea' });
+const giftIdeas = (item) => checklist('gift_ideas', 'item_id', item, { title: `🎁 ${item.title}`, note: 'Private ideas are only visible to you in the app. Tap a label to change it.', hint: 'Gift idea', sharing: true });
 const packedCount = (item) => {
   const rows = state.packing.filter((r) => r.trip_id === item.id);
   return rows.length ? `${rows.filter((r) => r.checked).length}/${rows.length} packed` : null;
