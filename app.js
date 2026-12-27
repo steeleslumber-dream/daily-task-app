@@ -1,9 +1,12 @@
 'use strict';
 // The publishable key is meant to be public. Row level security in the database decides who sees what.
+// Read the address before the sign-in library clears it.
+let recovering = location.hash.includes('type=recovery');
+const linkError = new URLSearchParams(location.hash.slice(1)).get('error_description');
 const db = window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M');
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '' };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', favorites: [], meals: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -147,6 +150,8 @@ function showSignIn() {
       if (!data.session) msg.textContent = 'Check your email to confirm, then sign in.';
     }],
   ]);
+  $app.querySelector('form').append(h('button', { type: 'button', class: 'textbtn center-text', onclick: showForgot }, 'Forgot password?'));
+  if (linkError) $app.querySelector('.msg').textContent = linkError;
 }
 
 function showSetup() {
@@ -171,14 +176,18 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas] = await Promise.all([
     run(db.from('members').select('user_id,display_name')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
     run(db.from('items').select('*').or(`done_at.is.null,done_at.gte.${new Date(Date.now() - 60 * 864e5).toISOString()}`).order('created_at', { ascending: false }).limit(1000)),
+    run(db.from('favorites').select('*').order('title')),
+    run(db.from('meals').select('*')),
+    run(db.from('packing').select('*').order('created_at')),
+    run(db.from('gift_ideas').select('*').order('created_at')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  state.members = members; state.spaces = spaces; state.items = items;
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -191,7 +200,7 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
@@ -236,7 +245,7 @@ async function toggle(item) {
 
 // Understands "#work", "today", "tomorrow" and times like "3pm" or "3:30 pm".
 function parse(text) {
-  const out = { title: text, space: null, date: null, time: null, starred: false, repeat: null, kind: null, end: null };
+  const out = { title: text, space: null, date: null, time: null, starred: false, repeat: null, kind: null, end: null, amount: null };
   out.title = out.title.replace(/(^|\s)!(?=\s|$)/, (m, sp) => { out.starred = true; return sp; });
   for (const s of taskSpaces().filter((x) => x.owner_id === state.user.id || x.shared)) {
     const re = new RegExp(`(^|\\s)#${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'i');
@@ -276,6 +285,15 @@ function parse(text) {
     else if (/\b(appointment|appt)\b/i.test(out.title)) out.kind = 'appointment';
     else if (/\bbill$/i.test(out.title)) out.kind = 'bill';
   }
+  // "$1,200" on something that reads like a bill is its amount.
+  if (!out.kind || out.kind === 'bill') {
+    const price = out.title.match(/(^|\s)\$(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?=\s|$)/);
+    if (price && (out.kind === 'bill' || /\b(rent|mortgage|payment|insurance|bill)\b/i.test(out.title))) {
+      out.kind = 'bill';
+      out.amount = Number(price[2].replace(/,/g, '') + (price[3] || ''));
+      out.title = out.title.replace(price[0], ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
   return out;
 }
 
@@ -306,7 +324,7 @@ async function addItem(text) {
     const mine = (n) => taskSpaces().find((s) => s.name === n && s.owner_id === state.user.id);
     const space = p.space || state.spaces.find((s) => s.id === state.filter && state.view === 'Today') || taskSpaces().find((s) => s.name === 'Home') || mine('Work') || taskSpaces()[0];
     if (!space) return;
-    row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred, repeat: p.repeat, kind: p.kind, is_event: !!KINDS[p.kind]?.icon, end_date: p.end };
+    row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred, repeat: p.repeat, kind: p.kind, is_event: !!KINDS[p.kind]?.icon, end_date: p.end, amount: p.amount };
     if (state.view === 'Today' && state.filter !== 'all') state.filter = space.id;
     if (p.date && state.view === 'Today' && p.date > today()) toast(`Added for ${niceDay(p.date)}. See it in Calendar.`);
     else if (p.repeat) toast(`Repeats ${p.repeat}. Tap it to change.`);
@@ -348,7 +366,7 @@ async function drawPush(box) {
     return;
   }
   const sub = await currentSub();
-  const saved = sub ? (await db.from('push_subscriptions').select('on_partner,on_due').eq('endpoint', sub.endpoint)).data?.[0] : null;
+  const saved = sub ? (await db.from('push_subscriptions').select('on_partner,on_due,summary_time,on_weather').eq('endpoint', sub.endpoint)).data?.[0] : null;
   const act = (fn) => async (e) => {
     e.target.disabled = true;
     try { await fn(); } catch (err) { toast(err.message); }
@@ -370,7 +388,36 @@ async function drawPush(box) {
     h('div', { class: 'muted' }, 'Notifications on this device'),
     option('on_partner', 'When someone adds something shared'),
     option('on_due', 'When a task with a time is due'),
+    weatherOption(saved, sub.endpoint),
+    summaryOption(saved, sub.endpoint),
     h('button', { type: 'button', class: 'secondary', onclick: act(disablePush) }, 'Turn off'));
+}
+// The saved location is only kept on the server while the summary or weather warnings need it.
+const summaryPlace = () => ({ lat: weather.place?.lat ?? null, lon: weather.place?.lon ?? null });
+function weatherOption(saved, endpoint) {
+  const box = h('input', { type: 'checkbox', onchange: async () => {
+    if (box.checked && !weather.place) { box.checked = false; return toast('Set your weather location on the Today screen first.'); }
+    saved.on_weather = box.checked;
+    const change = { on_weather: box.checked, ...(box.checked ? summaryPlace() : saved.summary_time ? {} : { lat: null, lon: null }) };
+    try { await run(db.from('push_subscriptions').update(change).eq('endpoint', endpoint)); }
+    catch { box.checked = saved.on_weather = !box.checked; }
+  } });
+  box.checked = saved.on_weather;
+  return h('label', {}, box, ' Severe weather warnings for your saved location');
+}
+function summaryOption(saved, endpoint) {
+  const on = h('input', { type: 'checkbox' });
+  on.checked = !!saved.summary_time;
+  const at = h('input', { type: 'time', 'aria-label': 'Summary time', value: (saved.summary_time || '07:00').slice(0, 5) });
+  const save = async () => {
+    saved.summary_time = on.checked && at.value ? at.value : null;
+    const change = { summary_time: saved.summary_time, ...(saved.summary_time ? summaryPlace() : saved.on_weather ? {} : { lat: null, lon: null }) };
+    try { await run(db.from('push_subscriptions').update(change).eq('endpoint', endpoint)); } catch {}
+  };
+  on.addEventListener('change', save);
+  at.addEventListener('change', save);
+  return h('div', { class: 'push' }, h('label', {}, on, ' Morning summary at'), h('label', { class: 'field' }, at),
+    h('div', { class: 'muted' }, 'Warnings and the forecast use your rounded weather location, saved with these settings.'));
 }
 async function signOut() {
   try { await disablePush(); } catch {}
@@ -404,7 +451,20 @@ function editItem(item) {
   kind.value = item.kind || '';
   const end = h('input', { type: 'date', value: item.end_date || '' });
   const endField = h('label', { class: 'field' }, 'Ends', end);
+  const amount = h('input', { type: 'number', min: 0, max: 99999999, step: '0.01', inputmode: 'decimal', value: item.amount ?? '' });
+  const amountField = h('label', { class: 'field' }, 'Amount ($)', amount);
+  const who = h('select', {});
+  const whoField = h('label', { class: 'field' }, 'Who', who);
+  function syncWho() {
+    const s = state.spaces.find((x) => x.id === where.value), before = who.value || item.assigned_to || '';
+    whoField.hidden = !s.shared || state.members.length < 2;
+    who.replaceChildren(h('option', { value: '' }, 'Anyone'), ...state.members.map((m) => h('option', { value: m.user_id }, m.display_name)));
+    who.value = before;
+  }
+  where.addEventListener('change', syncWho);
+  syncWho();
   function sync() {
+    amountField.hidden = kind.value !== 'bill';
     date.required = !!repeat.value || !!KINDS[kind.value]?.icon;
     endField.hidden = kind.value !== 'vacation';
     end.min = date.value;
@@ -415,7 +475,8 @@ function editItem(item) {
     e.preventDefault();
     if (!title.value.trim()) return;
     const change = { title: title.value.trim(), space_id: where.value };
-    if (isTask) Object.assign(change, { due_date: date.value || null, due_time: time.value || null, repeat: repeat.value || null, kind: kind.value || null, is_event: !!KINDS[kind.value]?.icon, end_date: kind.value === 'vacation' && date.value && end.value >= date.value ? end.value : null });
+    if (isTask) Object.assign(change, { due_date: date.value || null, due_time: time.value || null, repeat: repeat.value || null, kind: kind.value || null, is_event: !!KINDS[kind.value]?.icon, end_date: kind.value === 'vacation' && date.value && end.value >= date.value ? end.value : null,
+      amount: kind.value === 'bill' && amount.value !== '' ? Number(amount.value) : null, assigned_to: whoField.hidden ? null : who.value || null });
     if (change.is_event) change.done_at = null;
     await run(db.from('items').update(change).eq('id', item.id));
     d.close(); reload();
@@ -424,10 +485,17 @@ function editItem(item) {
     h('label', { class: 'field' }, 'Title', title),
     h('label', { class: 'field' }, 'List', where),
     isTask && h('label', { class: 'field' }, 'Type', kind),
+    isTask && amountField,
+    isTask && whoField,
     isTask && h('label', { class: 'field' }, 'Date', date),
     isTask && endField,
     isTask && h('label', { class: 'field' }, 'Time', time),
     isTask && h('label', { class: 'field' }, 'Repeats', repeat),
+    isTask && !item.is_event && !item.done_at && h('div', { class: 'find' },
+      h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); snooze(item, 1); } }, 'Snooze to tomorrow'),
+      h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); snooze(item, 7); } }, 'Next week')),
+    item.kind === 'vacation' && h('button', { type: 'button', class: 'secondary', onclick: () => packingList(item) }, '🧳 Packing list'),
+    ['birthday', 'anniversary'].includes(item.kind) && h('button', { type: 'button', class: 'secondary', onclick: () => giftIdeas(item) }, '🎁 Gift ideas'),
     h('button', { type: 'submit', class: 'primary' }, 'Save'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
     h('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -464,18 +532,23 @@ function settings() {
     } }, 'Create invite code'),
     code,
     h('div', { class: 'muted' }, 'A code works once and expires in 7 days.'),
+    h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); changePassword(); } }, 'Change password'),
     h('button', { class: 'primary' }, 'Close'),
     h('button', { type: 'button', class: 'danger', onclick: () => { d.close(); signOut(); } }, 'Sign out')));
 }
 
 // ---------- screens ----------
 // "preview" is a future repeat: shown on the calendar, not yet something to check off.
-function row(item, extra, preview) {
+function row(item, extra, preview, canSnooze) {
   const s = spaceOf(item);
   const done = !!item.done_at && !preview;
   const fixed = preview || item.is_event;
   const meta = [s.kind === 'tasks' && spaceLabel(s), KINDS[item.kind]?.label, item.end_date && `${niceDay(item.due_date, { month: 'short', day: 'numeric' })} – ${niceDay(item.end_date, { month: 'short', day: 'numeric' })}`, extra, item.repeat && `↻ ${REPEATS[item.repeat]}`,
     item.due_time && niceTime(item.due_time),
+    item.amount != null && money(item.amount),
+    item.assigned_to && (item.assigned_to === state.user.id ? 'For you' : `For ${nameOf(item.assigned_to)}`),
+    !done && item.snoozed_until > today() && `Snoozed to ${niceDay(item.snoozed_until)}`,
+    item.kind === 'vacation' && packedCount(item),
     done && item.done_by && item.done_by !== state.user.id && `Done by ${nameOf(item.done_by)}`,
     !done && item.created_by && item.created_by !== state.user.id && `Added by ${nameOf(item.created_by)}`].filter(Boolean).join(' · ');
   return h('div', { class: done ? 'row done' : 'row', style: `--c:${colorOf(s)}` },
@@ -483,6 +556,9 @@ function row(item, extra, preview) {
       : h('button', { class: 'check', 'aria-label': (done ? 'Undo ' : 'Complete ') + item.title, onclick: () => toggle(item) }, h('span', {}, done ? '✓' : '')),
     h('button', { class: 'body', 'aria-label': 'Edit ' + item.title, onclick: () => editItem(item) },
       h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta)),
+    canSnooze && !done && h('button', { class: 'star', 'aria-label': 'Snooze to tomorrow: ' + item.title, onclick: () => snooze(item, 1) }, '⏭︎'),
+    s.kind === 'grocery' && h('button', { class: favoriteOf(s.id, item.title) ? 'star on' : 'star', 'aria-pressed': String(!!favoriteOf(s.id, item.title)),
+      'aria-label': 'Favorite: ' + item.title, onclick: () => toggleFavorite(item) }, favoriteOf(s.id, item.title) ? '★' : '☆'),
     s.kind === 'tasks' && !preview && h('button', { class: item.starred ? 'star on' : 'star', 'aria-pressed': String(!!item.starred),
       'aria-label': 'High priority: ' + item.title, onclick: () => toggleStar(item) }, item.starred ? '★' : '☆'));
 }
@@ -492,8 +568,6 @@ const byWhen = (a, b) => (a.due_date || '9').localeCompare(b.due_date || '9') ||
 const byStarThenWhen = (a, b) => !!b.starred - !!a.starred || byWhen(a, b);
 
 // ---------- dashboard ----------
-const addDays = (day, n) => { const d = fromIso(day); d.setDate(d.getDate() + n); return iso(d); };
-
 function alertCard(icon, title, detail, onclick, severe) {
   return h(onclick ? 'button' : 'div', { class: severe ? 'alert severe' : 'alert', onclick },
     h('span', { class: 'alert-icon', 'aria-hidden': 'true' }, icon),
@@ -509,14 +583,14 @@ function dashboardAlerts(tasks, events) {
       h('div', { class: 'long' }, [a.description, a.instruction].filter(Boolean).join('\n\n')),
       h('div', { class: 'muted' }, 'From the National Weather Service'))), true));
   }
-  const late = tasks.filter((i) => !i.done_at && i.due_date && i.due_date < t);
+  const late = tasks.filter((i) => !i.done_at && dueOn(i) && dueOn(i) < t);
   if (late.length) out.push(alertCard('⏰', `${late.length} overdue`, names(late), null, true));
-  const bills = tasks.filter((i) => !i.done_at && i.kind === 'bill' && i.due_date >= t && i.due_date <= addDays(t, 3)).sort(byStarThenWhen);
-  for (const i of bills) out.push(alertCard('💵', i.title, i.due_date === t ? 'Due today' : `Due ${niceDay(i.due_date)}`, goTo(i.due_date)));
+  const bills = tasks.filter((i) => !i.done_at && i.kind === 'bill' && dueOn(i) >= t && dueOn(i) <= addDays(t, 3)).sort(byStarThenWhen);
+  for (const i of bills) out.push(alertCard('💵', i.title, [dueOn(i) === t ? 'Due today' : `Due ${niceDay(dueOn(i))}`, i.amount != null && money(i.amount)].filter(Boolean).join(' · '), goTo(i.due_date)));
   const tomorrow = addDays(t, 1);
   for (const i of events) {
     if (['birthday', 'anniversary'].includes(i.kind) && onDay(i, tomorrow)) out.push(alertCard(KINDS[i.kind].icon, i.title, 'Tomorrow', goTo(tomorrow)));
-    if (i.kind === 'vacation' && i.due_date > t && i.due_date <= addDays(t, 3)) out.push(alertCard('🧳', i.title, `Starts ${niceDay(i.due_date)}`, goTo(i.due_date)));
+    if (i.kind === 'vacation' && i.due_date > t && i.due_date <= addDays(t, 3)) out.push(alertCard('🧳', i.title, [`Starts ${niceDay(i.due_date)}`, packedCount(i)].filter(Boolean).join(' · '), () => packingList(i)));
   }
   const d = weather.data?.daily;
   if (d) {
@@ -536,7 +610,7 @@ function weekAhead(tasks, events) {
       ...holidaysOn(day).map((x) => `🎉 ${x.title}`),
       // A vacation is listed on the day it starts, not on every day of the trip.
       ...events.filter((i) => onDay(i, day) && (i.repeat || i.due_date === day)).map((i) => `${KINDS[i.kind]?.icon || '♥'} ${i.title}`),
-      ...tasks.filter((i) => !i.done_at && (i.due_date === day || (i.repeat && day > i.due_date && occursOn(i, day)))).map((i) => i.title),
+      ...tasks.filter((i) => !i.done_at && (dueOn(i) === day || (i.repeat && day > i.due_date && occursOn(i, day)))).map((i) => i.title),
     ];
     if (names.length) out.push(h('button', { class: 'ahead', onclick: () => { Object.assign(state, { view: 'Calendar', day, month: day.slice(0, 7), draft: '' }); render(); } },
       h('b', {}, niceDay(day, { weekday: 'short', day: 'numeric' })), h('span', {}, names.join(' · '))));
@@ -549,8 +623,9 @@ function todayView() {
   if (state.filter !== 'all' && !taskSpaces().some((s) => s.id === state.filter)) state.filter = 'all';
   const all = state.items.filter(isTaskItem);
   const tasks = all.filter((i) => !i.is_event), events = all.filter((i) => i.is_event);
-  const current = tasks.filter((i) => i.done_at ? iso(new Date(i.done_at)) === t : !i.due_date || i.due_date <= t);
-  const shown = current.filter((i) => state.filter === 'all' || i.space_id === state.filter);
+  const current = tasks.filter((i) => i.done_at ? iso(new Date(i.done_at)) === t : !dueOn(i) || dueOn(i) <= t);
+  if (state.who && !state.members.some((m) => m.user_id === state.who)) state.who = '';
+  const shown = current.filter((i) => (state.filter === 'all' || i.space_id === state.filter) && (!state.who || i.assigned_to === state.who));
   const open = shown.filter((i) => !i.done_at).sort(byStarThenWhen);
   const done = shown.filter((i) => i.done_at);
   // The ring and the plans cover the whole day, whichever task filter is picked.
@@ -567,6 +642,9 @@ function todayView() {
   const alerts = dashboardAlerts(tasks, events);
   const week = weekAhead(tasks, events);
   const lists = listSpaces();
+  const whoSelect = h('select', { 'aria-label': 'Show tasks for', onchange: () => { state.who = whoSelect.value; render(); } },
+    h('option', { value: '' }, 'Everyone'), state.members.map((m) => h('option', { value: m.user_id }, m.user_id === state.user.id ? 'Mine' : `${m.display_name}’s`)));
+  whoSelect.value = state.who;
   return {
     title: 'Today', sub: `${finished} of ${current.length} tasks done`, ring,
     body: [h('div', { class: 'scroll' },
@@ -581,11 +659,14 @@ function todayView() {
       h('nav', { class: 'pills', 'aria-label': 'Filter tasks' },
         [{ id: 'all', label: 'All' }, ...taskSpaces().map((s) => ({ id: s.id, label: spaceLabel(s) }))]
           .map((p) => pill(`${p.label} ${count(p.id)}`, state.filter === p.id, () => { state.filter = p.id; render(); }))),
-      open.map((i) => row(i, i.due_date && i.due_date < t ? `From ${niceDay(i.due_date)}` : null)),
+      state.members.length > 1 && h('label', { class: 'field' }, whoSelect),
+      open.map((i) => row(i, i.due_date && i.due_date < t ? `From ${niceDay(i.due_date)}` : null, false, true)),
       !open.length && h('div', { class: 'muted' }, done.length ? 'All clear. Nice work.' : 'Nothing to do yet. Add a task below.'),
       done.length > 0 && h('button', { class: 'textbtn', 'aria-expanded': String(state.showDone), onclick: () => { state.showDone = !state.showDone; render(); } },
         `${state.showDone ? 'Hide' : 'Show'} done today (${done.length})`),
       state.showDone && done.map((i) => row(i)),
+      h('h2', {}, 'Dinner'),
+      mealLine(t, 'Tonight'),
       h('h2', {}, 'Coming up this week'),
       week,
       !week.length && h('div', { class: 'muted' }, 'A quiet week.'),
@@ -645,6 +726,7 @@ function calendarView() {
           h('button', { class: 'icon', 'aria-label': 'Next month', onclick: shift(1) }, '›')),
         h('div', { class: 'grid muted' }, ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => h('span', {}, d))),
         h('div', { class: 'grid' }, cells)),
+      billSummary(state.month),
       h('div', { class: 'muted' }, niceDay(state.day, { weekday: 'long', month: 'long', day: 'numeric' })),
       dayRows,
       !dayRows.length && h('div', { class: 'muted' }, 'Nothing planned. Add something below.'),
@@ -667,6 +749,7 @@ function listsView() {
     body: [
       h('nav', { class: 'pills' }, lists.map((s) => pill(`${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`, s.id === state.list, () => { state.list = s.id; render(); }))),
       h('div', { class: 'scroll' },
+        list && favoriteBar(list),
         open.map((i) => row(i)),
         !items.length && h('div', { class: 'empty' }, 'This list is empty.'),
         got.map((i) => row(i)),
@@ -690,7 +773,7 @@ function render() {
   const sameView = $app.dataset.view === state.view;
   $app.dataset.view = state.view;
   loadWeather();
-  const v = { Today: todayView, Calendar: calendarView, Lists: listsView }[state.view]();
+  const v = { Today: todayView, Calendar: calendarView, Lists: listsView, Meals: mealsView }[state.view]();
   const input = h('input', { id: 'new', 'aria-label': 'New entry', placeholder: v.placeholder, value: state.draft, maxlength: state.view === 'Lists' ? 5000 : 500, autocomplete: 'off', enterkeyhint: 'done',
     oninput: (e) => { state.draft = e.target.value; },
     // A one-line box drops line breaks, so turn a pasted list's lines into commas first.
@@ -703,21 +786,21 @@ function render() {
         .map((l) => l.replace(/^(?:[-*•]|\d+[.)])\s+/, '')).join(', '), box.selectionStart, box.selectionEnd, 'end');
       state.draft = box.value;
     } });
-  $app.replaceChildren(
+  $app.replaceChildren(...[
     h('header', {},
       h('div', {}, h('div', { class: 'muted' }, niceDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', {}, v.title), h('div', { class: 'muted' }, v.sub)),
-      h('div', { class: 'head-right' }, v.ring, h('button', { class: 'icon', 'aria-label': 'Settings', onclick: settings }, '⚙︎'))),
+      h('div', { class: 'head-right' }, v.ring, h('button', { class: 'icon', 'aria-label': 'Search', onclick: search }, '🔍'), h('button', { class: 'icon', 'aria-label': 'Settings', onclick: settings }, '⚙︎'))),
     ...v.body,
-    h('form', { class: 'dock', onsubmit: async (e) => {
+    state.view !== 'Meals' && h('form', { class: 'dock', onsubmit: async (e) => {
       e.preventDefault();
       const text = state.draft;
       if (!text.trim()) return;
       state.draft = ''; document.getElementById('new').value = '';
       try { await addItem(text); } catch { state.draft = text; render(); }
     } }, input, h('button', { class: 'add', type: 'submit', 'aria-label': 'Add' }, '+')),
-    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, ['Today', 'Calendar', 'Lists'].map((n) =>
-      h('button', { class: 'tab', 'aria-pressed': String(state.view === n), onclick: () => { state.view = n; state.draft = ''; render(); } }, n))));
-  if (focused) { input.focus(); input.setSelectionRange(caret, caret); }
+    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, ['Today', 'Calendar', 'Lists', 'Meals'].map((n) =>
+      h('button', { class: 'tab', 'aria-pressed': String(state.view === n), onclick: () => { state.view = n; state.draft = ''; render(); } }, n)))].filter(Boolean));
+  if (focused && input.isConnected) { input.focus(); input.setSelectionRange(caret, caret); }
   if (sameView) { const s = $app.querySelector('.scroll'); if (s) s.scrollTop = scrollTop; }
 }
 
@@ -727,12 +810,14 @@ db.auth.onAuthStateChange((event, session) => {
   const user = session?.user || null;
   const changed = user?.id !== state.user?.id;
   state.user = user;
-  if (!changed && event !== 'INITIAL_SESSION') return;
+  if (event === 'PASSWORD_RECOVERY') recovering = true;
+  else if (!changed && event !== 'INITIAL_SESSION') return;
   // Defer: calling the database inside this callback can deadlock the auth client.
   setTimeout(() => {
+    if (user && recovering) return showNewPassword();
     if (user) return start().catch(() => toast('Could not load. Check your connection.'));
     if (channel) { db.removeChannel(channel); channel = null; }
-    Object.assign(state, { me: null, members: [], spaces: [], items: [], filter: 'all', list: null, view: 'Today', draft: '' });
+    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], packing: [], gift_ideas: [], who: '', filter: 'all', list: null, view: 'Today', draft: '' });
     document.querySelectorAll('dialog').forEach((d) => d.close());
     showSignIn();
   });

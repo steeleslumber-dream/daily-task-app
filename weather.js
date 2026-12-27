@@ -35,6 +35,8 @@ function setPlace(place) {
   Object.assign(weather, { data: null, alerts: [], at: 0, error: '' });
   render();
   loadWeather(true);
+  // Keep the morning summary's forecast in step with the new place.
+  if (canPush) currentSub().then((sub) => sub && db.from('push_subscriptions').update(place ? summaryPlace() : { ...summaryPlace(), on_weather: false }).eq('endpoint', sub.endpoint).or('summary_time.not.is.null,on_weather.eq.true').then()).catch(() => {});
 }
 
 const round = (n) => Math.round(n * 100) / 100;
