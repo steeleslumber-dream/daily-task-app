@@ -81,3 +81,20 @@ dialog form{display:flex;flex-direction:column;gap:14px}
 .scroll h2{margin-top:8px}
 .check.mark{font-size:20px;color:var(--c)}
 [hidden]{display:none!important}
+.card{flex:none;display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:22px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
+.wx{display:flex;align-items:center;gap:12px}
+.wx-icon{font-size:38px}
+.wx-temp{font-size:38px;letter-spacing:-.03em}
+.wx-foot{display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.wx-foot .textbtn{height:32px;padding:0;font-size:12px}
+.wx-foot a{color:inherit}
+.find{display:flex;gap:8px}
+.find input{flex:1;min-width:0;height:48px;border-radius:14px;border:1px solid var(--line);background:var(--chip);padding:0 14px;font-size:16px}
+.alert{flex:none;display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--accent)}
+.alert.severe{border-left-color:#c01f45}
+.alert-icon{font-size:22px}
+.alert .muted{display:block;font-size:13px}
+.long{white-space:pre-wrap;font-size:14px;max-height:45dvh;overflow-y:auto}
+.ahead{flex:none;display:flex;gap:12px;align-items:baseline;text-align:left;padding:10px 14px;border-radius:16px;background:var(--chip);border:1px solid var(--line);font-size:14px;font-weight:600}
+.ahead b{flex:none;width:60px}
+.ahead span{min-width:0;overflow-wrap:anywhere}

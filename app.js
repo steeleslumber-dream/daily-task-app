@@ -491,15 +491,72 @@ const isTaskItem = (i) => spaceOf(i)?.kind === 'tasks';
 const byWhen = (a, b) => (a.due_date || '9').localeCompare(b.due_date || '9') || (a.due_time || '9').localeCompare(b.due_time || '9');
 const byStarThenWhen = (a, b) => !!b.starred - !!a.starred || byWhen(a, b);
 
+// ---------- dashboard ----------
+const addDays = (day, n) => { const d = fromIso(day); d.setDate(d.getDate() + n); return iso(d); };
+
+function alertCard(icon, title, detail, onclick, severe) {
+  return h(onclick ? 'button' : 'div', { class: severe ? 'alert severe' : 'alert', onclick },
+    h('span', { class: 'alert-icon', 'aria-hidden': 'true' }, icon),
+    h('span', { class: 'body' }, h('span', { class: 'title' }, title), detail && h('span', { class: 'muted' }, detail)));
+}
+
+function dashboardAlerts(tasks, events) {
+  const t = today(), out = [];
+  const goTo = (day) => () => { Object.assign(state, { view: 'Calendar', day, month: day.slice(0, 7), draft: '' }); render(); };
+  const names = (list) => list.slice(0, 3).map((i) => i.title).join(', ') + (list.length > 3 ? ` +${list.length - 3} more` : '');
+  for (const a of weather.alerts) {
+    out.push(alertCard('⚠️', a.event, a.headline, () => sheet(h('div', { class: 'push' }, h('h2', {}, a.event),
+      h('div', { class: 'long' }, [a.description, a.instruction].filter(Boolean).join('\n\n')),
+      h('div', { class: 'muted' }, 'From the National Weather Service'))), true));
+  }
+  const late = tasks.filter((i) => !i.done_at && i.due_date && i.due_date < t);
+  if (late.length) out.push(alertCard('⏰', `${late.length} overdue`, names(late), null, true));
+  const bills = tasks.filter((i) => !i.done_at && i.kind === 'bill' && i.due_date >= t && i.due_date <= addDays(t, 3)).sort(byStarThenWhen);
+  for (const i of bills) out.push(alertCard('💵', i.title, i.due_date === t ? 'Due today' : `Due ${niceDay(i.due_date)}`, goTo(i.due_date)));
+  const tomorrow = addDays(t, 1);
+  for (const i of events) {
+    if (['birthday', 'anniversary'].includes(i.kind) && onDay(i, tomorrow)) out.push(alertCard(KINDS[i.kind].icon, i.title, 'Tomorrow', goTo(tomorrow)));
+    if (i.kind === 'vacation' && i.due_date > t && i.due_date <= addDays(t, 3)) out.push(alertCard('🧳', i.title, `Starts ${niceDay(i.due_date)}`, goTo(i.due_date)));
+  }
+  const d = weather.data?.daily;
+  if (d) {
+    if (d.precipitation_probability_max[0] >= 50) out.push(alertCard('☔', 'Rain likely today', 'Take an umbrella'));
+    if (d.temperature_2m_min[0] <= 32) out.push(alertCard('🥶', 'Freezing temperatures', `Low of ${Math.round(d.temperature_2m_min[0])}°`));
+    if (d.temperature_2m_max[0] >= 95) out.push(alertCard('🥵', 'Very hot today', `High of ${Math.round(d.temperature_2m_max[0])}°`));
+  }
+  return out;
+}
+
+// The next seven days, one tappable line each.
+function weekAhead(tasks, events) {
+  const out = [];
+  for (let n = 1; n <= 7; n++) {
+    const day = addDays(today(), n);
+    const names = [
+      ...holidaysOn(day).map((x) => `🎉 ${x.title}`),
+      // A vacation is listed on the day it starts, not on every day of the trip.
+      ...events.filter((i) => onDay(i, day) && (i.repeat || i.due_date === day)).map((i) => `${KINDS[i.kind]?.icon || '♥'} ${i.title}`),
+      ...tasks.filter((i) => !i.done_at && (i.due_date === day || (i.repeat && day > i.due_date && occursOn(i, day)))).map((i) => i.title),
+    ];
+    if (names.length) out.push(h('button', { class: 'ahead', onclick: () => { Object.assign(state, { view: 'Calendar', day, month: day.slice(0, 7), draft: '' }); render(); } },
+      h('b', {}, niceDay(day, { weekday: 'short', day: 'numeric' })), h('span', {}, names.join(' · '))));
+  }
+  return out;
+}
+
 function todayView() {
   const t = today();
   if (state.filter !== 'all' && !taskSpaces().some((s) => s.id === state.filter)) state.filter = 'all';
-  const current = state.items.filter((i) => isTaskItem(i) && !i.is_event && (i.done_at ? iso(new Date(i.done_at)) === t : !i.due_date || i.due_date <= t));
+  const all = state.items.filter(isTaskItem);
+  const tasks = all.filter((i) => !i.is_event), events = all.filter((i) => i.is_event);
+  const current = tasks.filter((i) => i.done_at ? iso(new Date(i.done_at)) === t : !i.due_date || i.due_date <= t);
   const shown = current.filter((i) => state.filter === 'all' || i.space_id === state.filter);
   const open = shown.filter((i) => !i.done_at).sort(byStarThenWhen);
   const done = shown.filter((i) => i.done_at);
-  const events = state.items.filter((i) => isTaskItem(i) && i.is_event && onDay(i, t) && (state.filter === 'all' || i.space_id === state.filter));
-  const pct = shown.length ? done.length / shown.length : 0;
+  // The ring and the plans cover the whole day, whichever task filter is picked.
+  const finished = current.filter((i) => i.done_at).length;
+  const pct = current.length ? finished / current.length : 0;
+  const plans = [...holidaysOn(t).map(holidayRow), ...events.filter((i) => onDay(i, t)).sort(byStarThenWhen).map((i) => row(i))];
   const c = 2 * Math.PI * 36;
   const ring = h('div', { class: 'ring' },
     h('svg', { width: 88, height: 88, viewBox: '0 0 88 88', 'aria-hidden': 'true' },
@@ -507,20 +564,34 @@ function todayView() {
       h('circle', { class: 'fill', cx: 44, cy: 44, r: 36, 'stroke-dasharray': `${pct * c} ${c}`, transform: 'rotate(-90 44 44)', opacity: pct ? 1 : 0 })),
     h('b', {}, Math.round(pct * 100) + '%'));
   const count = (id) => current.filter((i) => !i.done_at && (id === 'all' || i.space_id === id)).length;
+  const alerts = dashboardAlerts(tasks, events);
+  const week = weekAhead(tasks, events);
+  const lists = listSpaces();
   return {
-    title: 'Today', sub: `${done.length} of ${shown.length} done`, ring,
-    body: [
+    title: 'Today', sub: `${finished} of ${current.length} tasks done`, ring,
+    body: [h('div', { class: 'scroll' },
+      // Official weather warnings stay on top; everything else sits under the forecast.
+      alerts.slice(0, weather.alerts.length),
+      weatherCard(),
+      alerts.slice(weather.alerts.length),
+      h('h2', {}, 'Today’s plans'),
+      plans,
+      !plans.length && h('div', { class: 'muted' }, 'No events today.'),
+      h('h2', {}, 'Tasks'),
       h('nav', { class: 'pills', 'aria-label': 'Filter tasks' },
         [{ id: 'all', label: 'All' }, ...taskSpaces().map((s) => ({ id: s.id, label: spaceLabel(s) }))]
           .map((p) => pill(`${p.label} ${count(p.id)}`, state.filter === p.id, () => { state.filter = p.id; render(); }))),
-      h('div', { class: 'scroll' },
-        events.map((i) => row(i)),
-        open.map((i) => row(i, i.due_date && i.due_date < t ? `From ${niceDay(i.due_date)}` : null)),
-        !open.length && !events.length && h('div', { class: 'empty' }, done.length ? 'All clear. Nice work.' : 'Nothing yet. Add your first task below.'),
-        done.length > 0 && h('button', { class: 'textbtn', 'aria-expanded': String(state.showDone), onclick: () => { state.showDone = !state.showDone; render(); } },
-          `${state.showDone ? 'Hide' : 'Show'} done today (${done.length})`),
-        state.showDone && done.map((i) => row(i))),
-    ],
+      open.map((i) => row(i, i.due_date && i.due_date < t ? `From ${niceDay(i.due_date)}` : null)),
+      !open.length && h('div', { class: 'muted' }, done.length ? 'All clear. Nice work.' : 'Nothing to do yet. Add a task below.'),
+      done.length > 0 && h('button', { class: 'textbtn', 'aria-expanded': String(state.showDone), onclick: () => { state.showDone = !state.showDone; render(); } },
+        `${state.showDone ? 'Hide' : 'Show'} done today (${done.length})`),
+      state.showDone && done.map((i) => row(i)),
+      h('h2', {}, 'Coming up this week'),
+      week,
+      !week.length && h('div', { class: 'muted' }, 'A quiet week.'),
+      lists.length > 0 && h('h2', {}, 'Lists'),
+      lists.length > 0 && h('div', { class: 'pills' }, lists.map((s) => h('button', { class: 'pill', onclick: () => { state.view = 'Lists'; state.list = s.id; state.draft = ''; render(); } },
+        `${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`))))],
     placeholder: 'Add a task… try #work',
   };
 }
@@ -618,6 +689,7 @@ function render() {
   const scrollTop = $app.querySelector('.scroll')?.scrollTop || 0;
   const sameView = $app.dataset.view === state.view;
   $app.dataset.view = state.view;
+  loadWeather();
   const v = { Today: todayView, Calendar: calendarView, Lists: listsView }[state.view]();
   const input = h('input', { id: 'new', 'aria-label': 'New entry', placeholder: v.placeholder, value: state.draft, maxlength: state.view === 'Lists' ? 5000 : 500, autocomplete: 'off', enterkeyhint: 'done',
     oninput: (e) => { state.draft = e.target.value; },
@@ -665,5 +737,5 @@ db.auth.onAuthStateChange((event, session) => {
     showSignIn();
   });
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me) { render(); reload(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me) { render(); reload(); loadWeather(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
