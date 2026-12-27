@@ -1,6 +1,6 @@
 // Network first, so updates show up right away; the cache is only for offline opening.
-const CACHE = 'daily-v15';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'weather.js', 'features.js', 'bills.js', 'meals.js', 'prices.js', 'home.js', 'bank.js', 'extras.js', 'offline.js', 'vendor/supabase.js', 'manifest.webmanifest'];
+const CACHE = 'daily-v16';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'calendar.js', 'weather.js', 'features.js', 'bills.js', 'meals.js', 'prices.js', 'home.js', 'bank.js', 'extras.js', 'offline.js', 'vendor/supabase.js', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

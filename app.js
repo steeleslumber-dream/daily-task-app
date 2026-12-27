@@ -752,67 +752,6 @@ function todayView() {
   };
 }
 
-function calendarView() {
-  const [y, m] = state.month.split('-').map(Number);
-  const lead = new Date(y, m - 1, 1).getDay(), len = new Date(y, m, 0).getDate();
-  const tasks = state.items.filter((i) => isTaskItem(i) && i.due_date && !i.is_event);
-  const events = state.items.filter((i) => isTaskItem(i) && i.is_event);
-  const series = tasks.filter((i) => i.repeat && !i.done_at);
-  const eventsOn = (k) => events.filter((i) => onDay(i, k));
-  const previewsOn = (k) => series.filter((i) => k > i.due_date && k > today() && occursOn(i, k));
-  const busy = (k) => tasks.some((i) => !i.done_at && i.due_date === k) || eventsOn(k).length > 0 || previewsOn(k).length > 0 || holidaysOn(k).length > 0;
-  const shift = (by) => () => { state.month = iso(new Date(y, m - 1 + by, 1)).slice(0, 7); render(); };
-  const cells = Array.from({ length: lead }, () => h('span'));
-  for (let d = 1; d <= len; d++) {
-    const k = `${state.month}-${pad(d)}`;
-    const marked = busy(k);
-    cells.push(h('button', { class: [marked && 'has', k === today() && 'today'].filter(Boolean).join(' '), 'aria-pressed': String(k === state.day),
-      'aria-label': niceDay(k, { month: 'long', day: 'numeric' }) + (marked ? ', has entries' : '') + holidaysOn(k).map((x) => `, ${x.title}`).join(''), onclick: () => { state.day = k; render(); } }, String(d), h('i')));
-  }
-  const day = tasks.filter((i) => i.due_date === state.day).sort(byStarThenWhen);
-  // Upcoming: every dated task, plus the next time each birthday or repeating item comes around.
-  const later = [
-    ...tasks.filter((i) => !i.done_at && i.due_date > today()).map((item) => ({ item, day: item.due_date })),
-    ...events.map((item) => ({ item, day: item.repeat ? nextAfter(item, today()) : item.due_date > today() ? item.due_date : null })),
-    ...series.filter((i) => i.due_date <= today()).map((item) => ({ item, day: nextAfter(item, today()), preview: true })),
-    ...[0, 1].flatMap((n) => usHolidays(Number(today().slice(0, 4)) + n))
-      .filter((x) => x.day > today() && x.day <= nthDate(today(), 'yearly', 1))
-      .map((x) => ({ item: { kind: 'holiday' }, day: x.day, holiday: x })),
-  ].filter((u) => u.day && u.day !== state.day && (!state.type || (u.item.kind || 'task') === state.type))
-    .sort((a, b) => a.day.localeCompare(b.day) || !!b.item.starred - !!a.item.starred).slice(0, 80);
-  const upcomingRows = [];
-  later.forEach((u, n) => {
-    if (u.day !== later[n - 1]?.day) upcomingRows.push(h('div', { class: 'muted' }, niceDay(u.day, { weekday: 'short', month: 'short', day: 'numeric', year: u.day.slice(0, 4) === today().slice(0, 4) ? undefined : 'numeric' })));
-    upcomingRows.push(u.holiday ? holidayRow(u.holiday) : row(u.item, null, u.preview));
-  });
-  const dayRows = [...holidaysOn(state.day).map(holidayRow), ...eventsOn(state.day).map((i) => row(i)), ...day.map((i) => row(i)), ...previewsOn(state.day).map((i) => row(i, null, true))];
-  const types = [['', 'All'], ...Object.entries(KINDS).map(([id, k]) => [id, k.plural]), ['task', 'Tasks']];
-  const typeSelect = h('select', { onchange: () => { state.type = typeSelect.value; render(); } },
-    types.map(([id, label]) => h('option', { value: id }, id ? label : 'All types')));
-  typeSelect.value = state.type;
-  const typeBar = h('label', { class: 'field' }, 'Show', typeSelect);
-  return {
-    title: 'Calendar', sub: 'Everything at a glance',
-    body: [h('div', { class: 'scroll' },
-      h('section', { class: 'cal' },
-        h('div', { class: 'month' },
-          h('button', { class: 'icon', 'aria-label': 'Previous month', onclick: shift(-1) }, '‹'),
-          h('b', {}, niceDay(state.month + '-01', { month: 'long', year: 'numeric' })),
-          h('button', { class: 'icon', 'aria-label': 'Next month', onclick: shift(1) }, '›')),
-        h('div', { class: 'grid muted' }, ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => h('span', {}, d))),
-        h('div', { class: 'grid' }, cells)),
-      billSummary(state.month),
-      h('div', { class: 'muted' }, niceDay(state.day, { weekday: 'long', month: 'long', day: 'numeric' })),
-      dayRows,
-      !dayRows.length && h('div', { class: 'muted' }, 'Nothing planned. Add something below.'),
-      h('h2', {}, 'Upcoming'),
-      typeBar,
-      upcomingRows,
-      !later.length && h('div', { class: 'muted' }, state.type ? 'Nothing of this type coming up.' : 'Nothing else coming up.'))],
-    placeholder: 'Add on this day…',
-  };
-}
-
 function listsView() {
   const lists = listSpaces();
   if (state.list !== 'chores' && !lists.some((s) => s.id === state.list)) state.list = lists[0]?.id || null;
@@ -867,8 +806,8 @@ function render() {
       state.draft = box.value;
     } });
   $app.replaceChildren(...[
-    h('header', {},
-      h('div', {}, h('div', { class: 'muted' }, niceDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', {}, v.title), h('div', { class: 'muted' }, v.sub),
+    h('header', { class: v.compact && 'compact' },
+      h('div', {}, !v.compact && h('div', { class: 'muted' }, niceDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })), h('h1', {}, v.title), v.sub && h('div', { class: 'muted' }, v.sub),
         (!navigator.onLine || sync.down || sync.outbox.length > 0) && h('div', { class: 'offline', role: 'status' },
           [!navigator.onLine || sync.down ? 'Offline' : 'Syncing', sync.outbox.length && `${sync.outbox.length} change${sync.outbox.length > 1 ? 's' : ''} waiting`].filter(Boolean).join(' · '))),
       h('div', { class: 'head-right' }, v.ring, h('button', { class: 'icon', 'aria-label': 'Search', onclick: search }, '🔍'), h('button', { class: 'icon', 'aria-label': 'Settings', onclick: settings }, '⚙︎'))),
