@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M');
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, favorites: [], meals: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {

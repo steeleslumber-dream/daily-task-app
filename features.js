@@ -171,6 +171,7 @@ function editMeal(day) {
       if (!form.reportValidity()) return;
       await save(); await addToGroceries(ingredients.value); d.close();
     } }, 'Save and add ingredients to Groceries'),
+    h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); browseIdeas(day); } }, 'Browse meal ideas'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
     meal && h('button', { type: 'button', class: 'danger', onclick: async () => {
       await run(db.from('meals').delete().eq('day', day)); d.close(); await reloadMeals();
@@ -182,16 +183,6 @@ const mealLine = (day, label) => {
   const meal = mealOn(day);
   return h('button', { class: 'ahead', onclick: () => editMeal(day) }, h('b', {}, label), h('span', { class: meal ? '' : 'muted' }, meal ? meal.name : 'Plan dinner'));
 };
-
-function mealsView() {
-  return {
-    title: 'Meals', sub: 'Dinner for the next two weeks',
-    body: [h('div', { class: 'scroll' }, Array.from({ length: 14 }, (_, n) => {
-      const day = addDays(today(), n);
-      return mealLine(day, niceDay(day, { weekday: 'short', day: 'numeric' }));
-    }))],
-  };
-}
 
 // ---------- bills ----------
 const money = (n) => Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
