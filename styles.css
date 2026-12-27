@@ -74,3 +74,8 @@ dialog form{display:flex;flex-direction:column;gap:14px}
 @media (max-height:700px){.ring{width:64px;height:64px}.ring svg{width:64px;height:64px}h1{font-size:28px}.grid button{height:34px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .push{display:flex;flex-direction:column;gap:10px}
+.star{width:44px;height:44px;flex:none;font-size:22px;color:var(--muted)}
+.star.on{color:#b45309}
+:root[data-theme=dark] .star.on{color:#ffd166;text-shadow:0 0 12px rgba(255,209,102,.7)}
+.row{padding-right:6px}
+.scroll h2{margin-top:8px}

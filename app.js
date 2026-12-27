@@ -148,6 +148,14 @@ const colorOf = (s) => {
   return dark ? map[s.color] || '#9aa8ff' : /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#4338ca';
 };
 
+async function toggleStar(item) {
+  item.starred = !item.starred;
+  render();
+  try { await run(db.from('items').update({ starred: item.starred }).eq('id', item.id)); }
+  catch { item.starred = !item.starred; render(); }
+  reload();
+}
+
 async function toggle(item) {
   const before = item.done_at;
   item.done_at = before ? null : new Date().toISOString();
@@ -160,7 +168,8 @@ async function toggle(item) {
 
 // Understands "#work", "today", "tomorrow" and times like "3pm" or "3:30 pm".
 function parse(text) {
-  const out = { title: text, space: null, date: null, time: null };
+  const out = { title: text, space: null, date: null, time: null, starred: false };
+  out.title = out.title.replace(/(^|\s)!(?=\s|$)/, (m, sp) => { out.starred = true; return sp; });
   for (const s of taskSpaces().filter((x) => x.owner_id === state.user.id || x.shared)) {
     const re = new RegExp(`(^|\\s)#${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'i');
     if (!out.space && re.test(out.title)) { out.space = s; out.title = out.title.replace(re, ' '); }
@@ -203,7 +212,7 @@ async function addItem(text) {
     const mine = (n) => taskSpaces().find((s) => s.name === n && s.owner_id === state.user.id);
     const space = p.space || state.spaces.find((s) => s.id === state.filter && state.view === 'Today') || taskSpaces().find((s) => s.name === 'Home') || mine('Work') || taskSpaces()[0];
     if (!space) return;
-    row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time };
+    row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred };
     if (state.view === 'Today' && state.filter !== 'all') state.filter = space.id;
     if (p.date && state.view === 'Today' && p.date > today()) toast(`Added for ${niceDay(p.date)}. See it in Calendar.`);
   }
@@ -354,18 +363,22 @@ function row(item, extra) {
   return h('div', { class: done ? 'row done' : 'row', style: `--c:${colorOf(s)}` },
     h('button', { class: 'check', 'aria-label': (done ? 'Undo ' : 'Complete ') + item.title, onclick: () => toggle(item) }, h('span', {}, done ? '✓' : '')),
     h('button', { class: 'body', 'aria-label': 'Edit ' + item.title, onclick: () => editItem(item) },
-      h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta)));
+      h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta)),
+    s.kind === 'tasks' && h('button', { class: item.starred ? 'star on' : 'star', 'aria-pressed': String(!!item.starred),
+      'aria-label': 'High priority: ' + item.title, onclick: () => toggleStar(item) }, item.starred ? '★' : '☆'));
 }
 const pill = (label, on, onclick) => h('button', { class: 'pill', 'aria-pressed': String(on), onclick }, label);
 const isTaskItem = (i) => spaceOf(i)?.kind === 'tasks';
 const byWhen = (a, b) => (a.due_date || '9').localeCompare(b.due_date || '9') || (a.due_time || '9').localeCompare(b.due_time || '9');
+const byStarThenWhen = (a, b) => !!b.starred - !!a.starred || byWhen(a, b);
+const byDayThenStar = (a, b) => a.due_date.localeCompare(b.due_date) || byStarThenWhen(a, b);
 
 function todayView() {
   const t = today();
   if (state.filter !== 'all' && !taskSpaces().some((s) => s.id === state.filter)) state.filter = 'all';
   const current = state.items.filter((i) => isTaskItem(i) && (i.done_at ? iso(new Date(i.done_at)) === t : !i.due_date || i.due_date <= t));
   const shown = current.filter((i) => state.filter === 'all' || i.space_id === state.filter);
-  const open = shown.filter((i) => !i.done_at).sort(byWhen);
+  const open = shown.filter((i) => !i.done_at).sort(byStarThenWhen);
   const done = shown.filter((i) => i.done_at);
   const pct = shown.length ? done.length / shown.length : 0;
   const c = 2 * Math.PI * 36;
@@ -404,7 +417,13 @@ function calendarView() {
     cells.push(h('button', { class: [busy.has(k) && 'has', k === today() && 'today'].filter(Boolean).join(' '), 'aria-pressed': String(k === state.day),
       'aria-label': niceDay(k, { month: 'long', day: 'numeric' }) + (busy.has(k) ? ', has tasks' : ''), onclick: () => { state.day = k; render(); } }, String(d), h('i')));
   }
-  const day = tasks.filter((i) => i.due_date === state.day).sort(byWhen);
+  const day = tasks.filter((i) => i.due_date === state.day).sort(byStarThenWhen);
+  const upcoming = tasks.filter((i) => !i.done_at && i.due_date > today() && i.due_date !== state.day).sort(byDayThenStar).slice(0, 50);
+  const upcomingRows = [];
+  upcoming.forEach((i, n) => {
+    if (i.due_date !== upcoming[n - 1]?.due_date) upcomingRows.push(h('div', { class: 'muted' }, niceDay(i.due_date, { weekday: 'short', month: 'short', day: 'numeric' })));
+    upcomingRows.push(row(i));
+  });
   return {
     title: 'Calendar', sub: 'Everything at a glance',
     body: [h('div', { class: 'scroll' },
@@ -417,7 +436,10 @@ function calendarView() {
         h('div', { class: 'grid' }, cells)),
       h('div', { class: 'muted' }, niceDay(state.day, { weekday: 'long', month: 'long', day: 'numeric' })),
       day.map((i) => row(i)),
-      !day.length && h('div', { class: 'muted' }, 'Nothing planned. Add something below.'))],
+      !day.length && h('div', { class: 'muted' }, 'Nothing planned. Add something below.'),
+      h('h2', {}, 'Upcoming'),
+      upcomingRows,
+      !upcoming.length && h('div', { class: 'muted' }, 'Nothing else coming up.'))],
     placeholder: 'Add on this day…',
   };
 }
