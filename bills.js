@@ -176,7 +176,7 @@ function billsView() {
   const shift = (by) => () => { state.billMonth = iso(new Date(y, m - 1 + by, 1)).slice(0, 7); render(); };
   const stat = (label, value) => h('div', {}, h('div', { class: 'muted' }, label), h('b', {}, value));
   const views = h('nav', { class: 'pills' }, ['Bills', 'Money'].map((n) => pill(n, state.moneyView === (n === 'Money'), () => { state.moneyView = n === 'Money'; render(); })));
-  if (state.moneyView) return { title: 'Money', sub: showingAll() ? 'Household' : 'Only you', nodock: true, body: [views, h('div', { class: 'scroll' }, moneyBody(month, shift))] };
+  if (state.moneyView) return { title: 'Money', sub: showingAll() ? householdName() || 'Household' : 'Only you', nodock: true, body: [views, h('div', { class: 'scroll' }, moneyBody(month, shift))] };
   return {
     title: 'Bills', sub: unpaid.length ? `${unpaid.length} to pay` : 'All paid up',
     body: [views, h('div', { class: 'scroll' },

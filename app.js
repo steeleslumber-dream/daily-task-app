@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], households: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -178,7 +178,7 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals, households] = await Promise.all([
     run(db.from('members').select('user_id,display_name,share_money')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
@@ -196,9 +196,10 @@ async function load() {
     run(db.from('settlements').select('*')),
     run(db.from('paydays').select('*')),
     run(db.from('goals').select('*').order('created_at')),
+    run(db.from('households').select('*')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals });
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals, households });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -211,7 +212,7 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid', 'settlements', 'paydays', 'goals']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid', 'settlements', 'paydays', 'goals', 'households']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
@@ -559,6 +560,23 @@ function editItem(item) {
     } }, 'Delete')));
 }
 
+const householdName = () => state.households[0]?.name || '';
+function householdNameField() {
+  const home = state.households[0];
+  if (!home) return null;
+  const name = h('input', { maxlength: 40, value: home.name || '', placeholder: 'Our home', enterkeyhint: 'done',
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } },
+    // Saved as soon as you leave the box.
+    onchange: async () => {
+      const value = name.value.trim() || null;
+      try {
+        await run(db.from('households').update({ name: value }).eq('id', home.id));
+        home.name = value; render(); toast('Household name saved');
+      } catch { name.value = home.name || ''; }
+    } });
+  return h('label', { class: 'field' }, 'Household name', name);
+}
+
 function settings() {
   const theme = h('select', { onchange: (e) => { try { localStorage.setItem('theme', e.target.value); } catch {} applyTheme(e.target.value); render(); } },
     h('option', { value: 'auto' }, 'Match my device'), h('option', { value: 'light' }, 'Light glass'), h('option', { value: 'dark' }, 'Dark neon'));
@@ -576,7 +594,8 @@ function settings() {
   drawPush(push).catch(() => push.replaceChildren(h('div', { class: 'muted' }, 'Notifications are unavailable right now.')));
   const d = sheet(h('form', { method: 'dialog' },
     h('h2', {}, 'Settings'),
-    h('div', { class: 'muted' }, 'Household: ' + state.members.map((m) => m.display_name).join(', ')),
+    householdNameField(),
+    h('div', { class: 'muted' }, 'Members: ' + state.members.map((m) => m.display_name).join(', ')),
     h('label', { class: 'field' }, 'Appearance', theme),
     shares,
     push,
@@ -804,7 +823,7 @@ function listsView() {
   const tabs = h('nav', { class: 'pills' }, lists.map((s) => pill(`${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`, s.id === state.list, () => { state.list = s.id; render(); })), chorePill);
   if (state.list === 'chores') return { title: 'Lists', sub: 'Whose turn is it?', nodock: true, body: [tabs, h('div', { class: 'scroll' }, choresBody())] };
   return {
-    title: 'Lists', sub: 'For the house',
+    title: 'Lists', sub: householdName() || 'For the house',
     body: [
       tabs,
       h('div', { class: 'scroll' },
