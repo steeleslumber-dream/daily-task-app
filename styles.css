@@ -79,3 +79,4 @@ dialog form{display:flex;flex-direction:column;gap:14px}
 :root[data-theme=dark] .star.on{color:#ffd166;text-shadow:0 0 12px rgba(255,209,102,.7)}
 .row{padding-right:6px}
 .scroll h2{margin-top:8px}
+.check.mark{font-size:20px;color:var(--c)}
