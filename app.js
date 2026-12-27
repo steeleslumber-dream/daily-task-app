@@ -51,11 +51,12 @@ const KINDS = {
 };
 // An event covers its repeat dates, or every day from its start to its end.
 const onDay = (i, day) => i.repeat ? occursOn(i, day) : day >= i.due_date && day <= (i.end_date || i.due_date);
-const REPEATS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
+const REPEATS = { daily: 'Daily', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', yearly: 'Yearly' };
 // Count from the original date, so the 31st stays the 31st after a short month.
 function nthDate(anchor, rep, n) {
   const d = fromIso(anchor);
-  if (rep === 'daily' || rep === 'weekly') { d.setDate(d.getDate() + n * (rep === 'daily' ? 1 : 7)); return iso(d); }
+  const days = { daily: 1, weekly: 7, biweekly: 14 }[rep];
+  if (days) { d.setDate(d.getDate() + n * days); return iso(d); }
   const target = new Date(d.getFullYear(), d.getMonth() + n * (rep === 'monthly' ? 1 : 12), 1);
   target.setDate(Math.min(d.getDate(), new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()));
   return iso(target);
@@ -66,6 +67,7 @@ function occursOn(item, day) {
   const a = fromIso(anchor), b = fromIso(day);
   if (item.repeat === 'daily') return true;
   if (item.repeat === 'weekly') return Math.round((b - a) / 864e5) % 7 === 0;
+  if (item.repeat === 'biweekly') return Math.round((b - a) / 864e5) % 14 === 0;
   const n = item.repeat === 'monthly' ? (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() : b.getFullYear() - a.getFullYear();
   return nthDate(anchor, item.repeat, n) === day;
 }
@@ -285,8 +287,8 @@ function parse(text) {
   });
   out.title = out.title.replace(/\s+/g, ' ').trim();
   // Only at the end, so "buy daily vitamins" keeps its name.
-  out.title = out.title.replace(/\s+(?:every\s+(day|week|month|year)|(daily|weekly|monthly|yearly|annually))$/i, (m, unit, word) => {
-    const k = (unit || word).toLowerCase();
+  out.title = out.title.replace(/\s+(?:every\s+(2\s+weeks|other\s+week|day|week|month|year)|(daily|weekly|bi-?weekly|monthly|yearly|annually))$/i, (m, unit, word) => {
+    const k = (unit || word).toLowerCase().replace(/^(2\s+weeks|other\s+week|bi-?weekly)$/, 'biweekly');
     out.repeat = { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly', annually: 'yearly' }[k] || k;
     return '';
   });
