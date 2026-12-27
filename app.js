@@ -603,8 +603,8 @@ function settings() {
       code.textContent = await run(db.rpc('create_invite'));
     } }, 'Create invite code'),
     code,
-    h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); backup(); } }, 'Download a backup'),
     h('div', { class: 'muted' }, 'A code works once and expires in 7 days.'),
+    h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); backup(); } }, 'Download a backup'),
     h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); changePassword(); } }, 'Change password'),
     h('button', { class: 'primary' }, 'Close'),
     h('button', { type: 'button', class: 'danger', onclick: () => { d.close(); signOut(); } }, 'Sign out')));
