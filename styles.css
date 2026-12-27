@@ -73,3 +73,4 @@ dialog form{display:flex;flex-direction:column;gap:14px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;background:var(--on);color:var(--onink);padding:10px 16px;border-radius:14px;font-size:14px;font-weight:700;width:max-content;max-width:90%;z-index:5}
 @media (max-height:700px){.ring{width:64px;height:64px}.ring svg{width:64px;height:64px}h1{font-size:28px}.grid button{height:34px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.push{display:flex;flex-direction:column;gap:10px}

@@ -11,3 +11,12 @@ self.addEventListener('fetch', (e) => {
     return res;
   }).catch(() => caches.match(e.request, { ignoreSearch: true })));
 });
+
+self.addEventListener('push', (e) => {
+  const m = e.data ? e.data.json() : {};
+  e.waitUntil(self.registration.showNotification(m.title || 'Daily', { body: m.body || '', icon: 'icons/icon-192.png' }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((all) => (all[0] ? all[0].focus() : self.clients.openWindow('./'))));
+});

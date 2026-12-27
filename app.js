@@ -214,6 +214,65 @@ async function addItem(text) {
   render();
 }
 
+// ---------- notifications ----------
+const PUSH_URL = 'https://atlguqzaewavwgsmopxf.supabase.co/functions/v1/push';
+const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const currentSub = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+const keyBytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+async function enablePush() {
+  // Must be the first thing after the tap, or iPhone refuses to ask.
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked. Allow them in your phone settings.');
+  const res = await fetch(PUSH_URL);
+  if (!res.ok) throw new Error('Could not reach the notification service.');
+  const { publicKey } = await res.json();
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+  const { endpoint, keys } = sub.toJSON();
+  const { error } = await db.from('push_subscriptions').upsert({ endpoint, p256dh: keys.p256dh, auth: keys.auth, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  if (error) { await sub.unsubscribe(); throw new Error('Could not turn on notifications. Try again.'); }
+}
+async function disablePush() {
+  const sub = canPush && await currentSub();
+  if (!sub) return;
+  await db.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+  await sub.unsubscribe();
+}
+async function drawPush(box) {
+  if (!canPush) {
+    box.replaceChildren(h('div', { class: 'muted' }, 'For notifications on iPhone, add Daily to your Home Screen and open it from there.'));
+    return;
+  }
+  const sub = await currentSub();
+  const saved = sub ? (await db.from('push_subscriptions').select('on_partner,on_due').eq('endpoint', sub.endpoint)).data?.[0] : null;
+  const act = (fn) => async (e) => {
+    e.target.disabled = true;
+    try { await fn(); } catch (err) { toast(err.message); }
+    await drawPush(box);
+  };
+  if (!saved) {
+    box.replaceChildren(h('button', { type: 'button', class: 'secondary', onclick: act(enablePush) }, 'Turn on notifications'));
+    return;
+  }
+  const option = (column, label) => {
+    const input = h('input', { type: 'checkbox', onchange: async (e) => {
+      try { await run(db.from('push_subscriptions').update({ [column]: e.target.checked }).eq('endpoint', sub.endpoint)); }
+      catch { e.target.checked = !e.target.checked; }
+    } });
+    input.checked = saved[column];
+    return h('label', {}, input, ' ' + label);
+  };
+  box.replaceChildren(
+    h('div', { class: 'muted' }, 'Notifications on this device'),
+    option('on_partner', 'When someone adds something shared'),
+    option('on_due', 'When a task with a time is due'),
+    h('button', { type: 'button', class: 'secondary', onclick: act(disablePush) }, 'Turn off'));
+}
+async function signOut() {
+  try { await disablePush(); } catch {}
+  await db.auth.signOut();
+}
+
 // ---------- dialogs ----------
 function sheet(...content) {
   const d = h('dialog', {}, content);
@@ -267,18 +326,21 @@ function settings() {
     box.checked = s.shared;
     return h('label', {}, box, ` Share my ${s.name}`);
   });
+  const push = h('div', { class: 'push' });
+  drawPush(push).catch(() => push.replaceChildren(h('div', { class: 'muted' }, 'Notifications are unavailable right now.')));
   const d = sheet(h('form', { method: 'dialog' },
     h('h2', {}, 'Settings'),
     h('div', { class: 'muted' }, 'Household: ' + state.members.map((m) => m.display_name).join(', ')),
     h('label', { class: 'field' }, 'Appearance', theme),
     shares,
+    push,
     h('button', { type: 'button', class: 'secondary', onclick: async () => {
       code.textContent = await run(db.rpc('create_invite'));
     } }, 'Create invite code'),
     code,
     h('div', { class: 'muted' }, 'A code works once and expires in 7 days.'),
     h('button', { class: 'primary' }, 'Close'),
-    h('button', { type: 'button', class: 'danger', onclick: () => { d.close(); db.auth.signOut(); } }, 'Sign out')));
+    h('button', { type: 'button', class: 'danger', onclick: () => { d.close(); signOut(); } }, 'Sign out')));
 }
 
 // ---------- screens ----------
