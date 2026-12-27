@@ -64,7 +64,46 @@ function choresBody() {
 
 // ---------- money ----------
 const SPENDING = ['Groceries', 'Dining out', 'Gas', 'Household', 'Fun', 'Other'];
-const budgetFor = (category) => { const b = state.budgets.find((x) => x.category === category); return b ? Number(b.amount) : null; };
+// Money is private unless everyone in the household has agreed to combine it.
+const combined = () => state.members.length > 1 && state.members.every((m) => m.share_money);
+const showingAll = () => state.moneyAll && combined();
+const mineOnly = (rows, key) => showingAll() ? rows : rows.filter((r) => r[key] === state.user.id);
+function budgetFor(category) {
+  const found = mineOnly(state.budgets, 'user_id').filter((b) => b.category === category);
+  return found.length ? found.reduce((a, b) => a + Number(b.amount), 0) : null;
+}
+const myBudget = (category) => { const b = state.budgets.find((x) => x.category === category && x.user_id === state.user.id); return b ? Number(b.amount) : null; };
+// Mine: bills I am set to pay, and bills on my private lists. Household: bills on shared lists only.
+function billCounts(bill) {
+  const space = spaceOf(bill);
+  if (!space) return false;
+  if (showingAll()) return space.shared;
+  return bill.assigned_to ? bill.assigned_to === state.user.id : !space.shared && space.owner_id === state.user.id;
+}
+
+async function setShareMoney(on) {
+  if (!navigator.onLine) return toast('Connect to the internet to change this.');
+  await run(db.from('members').update({ share_money: on }).eq('user_id', state.user.id));
+  state.members = await run(db.from('members').select('user_id,display_name,share_money'));
+  state.me = state.members.find((m) => m.user_id === state.user.id) || state.me;
+  if (!on) state.moneyAll = false;
+  render();
+}
+function shareCard() {
+  const me = state.members.find((m) => m.user_id === state.user.id);
+  const others = state.members.filter((m) => m.user_id !== state.user.id);
+  if (!others.length) return h('div', { class: 'muted' }, 'Your money is private. Once someone joins your household, you can both choose to combine it.');
+  const names = others.map((m) => m.display_name).join(' and ');
+  const waiting = others.filter((m) => !m.share_money).map((m) => m.display_name).join(' and ');
+  const box = h('input', { type: 'checkbox', onchange: () => setShareMoney(box.checked) });
+  box.checked = !!me?.share_money;
+  return h('section', { class: 'card' },
+    h('label', { class: 'check-line' }, h('span', {}, box, ' Combine my money with ' + names)),
+    h('div', { class: 'muted' }, combined() ? 'Combined: you can each see the other’s spending and budgets. Untick to stop.'
+      : me?.share_money ? `Waiting for ${waiting} to agree. Your money stays private until then.`
+      : others.every((m) => m.share_money) ? `${names} agreed. Tick the box to combine.`
+      : 'Your money is private. It combines only if you both tick this box.'));
+}
 
 function addSpending(category = 'Groceries') {
   const amount = h('input', { type: 'number', min: '0.01', max: '100000', step: '0.01', inputmode: 'decimal', required: true });
@@ -87,16 +126,16 @@ function addSpending(category = 'Groceries') {
 }
 
 function editBudgets() {
-  const inputs = ['Bills', ...SPENDING].map((c) => [c, h('input', { type: 'number', min: 0, max: '1000000', step: '1', inputmode: 'decimal', value: budgetFor(c) ?? '' })]);
+  const inputs = ['Bills', ...SPENDING].map((c) => [c, h('input', { type: 'number', min: 0, max: '1000000', step: '1', inputmode: 'decimal', value: myBudget(c) ?? '' })]);
   const d = sheet(h('form', { onsubmit: async (e) => {
     e.preventDefault();
     for (const [category, input] of inputs) {
-      if (input.value !== '') await run(db.from('budgets').upsert({ category, amount: +input.value }));
-      else if (budgetFor(category) !== null) await run(db.from('budgets').delete().eq('category', category));
+      if (input.value !== '') await run(db.from('budgets').upsert({ user_id: state.user.id, category, amount: +input.value }));
+      else if (myBudget(category) !== null) await run(db.from('budgets').delete().eq('user_id', state.user.id).eq('category', category));
     }
     d.close(); state.budgets = await run(db.from('budgets').select('*')); render();
   } },
-    h('h2', {}, 'Monthly budget'),
+    h('h2', {}, 'My monthly budget'),
     h('div', { class: 'muted' }, 'Leave a box empty for no limit.'),
     inputs.map(([c, input]) => h('label', { class: 'field' }, c, input)),
     h('button', { class: 'primary' }, 'Save'),
@@ -114,14 +153,17 @@ function meter(label, spent, budget, note) {
 }
 
 function moneyBody(month, shift) {
-  const entries = state.spending.filter((s) => s.day.startsWith(month)).sort((a, b) => b.day.localeCompare(a.day));
+  const entries = mineOnly(state.spending, 'created_by').filter((s) => s.day.startsWith(month)).sort((a, b) => b.day.localeCompare(a.day));
   const sum = (list) => list.reduce((a, s) => a + Number(s.amount), 0);
-  const bills = monthBills(month);
+  const all = monthBills(month);
+  const bills = all.filter((x) => billCounts(x.bill));
+  const unclaimed = showingAll() ? 0 : total(all.filter((x) => !x.bill.assigned_to && spaceOf(x.bill)?.shared).map((x) => x.bill));
   const billTotal = total(bills.map((x) => x.bill)), billPaid = total(bills.filter((x) => !x.expected && x.bill.done_at).map((x) => x.bill));
   const spent = sum(entries) + billTotal;
   const limits = ['Bills', ...SPENDING].map(budgetFor).filter((b) => b !== null);
   const budget = limits.length ? limits.reduce((a, b) => a + b, 0) : null;
   return [
+    combined() && h('nav', { class: 'pills' }, ['Mine', 'Household'].map((n) => pill(n, state.moneyAll === (n === 'Household'), () => { state.moneyAll = n === 'Household'; render(); }))),
     h('section', { class: 'card' },
       h('div', { class: 'month' },
         h('button', { class: 'icon', 'aria-label': 'Previous month', onclick: shift(-1) }, '‹'),
@@ -130,21 +172,24 @@ function moneyBody(month, shift) {
       meter('This month', spent, budget, budget !== null && spent <= budget ? `${money(budget - spent)} left` : null)),
     h('div', { class: 'find' },
       h('button', { class: 'primary', onclick: () => addSpending() }, '+ Add spending'),
-      h('button', { class: 'secondary', onclick: editBudgets }, 'Set budget')),
+      h('button', { class: 'secondary', onclick: editBudgets }, showingAll() ? 'My budget' : 'Set budget')),
     h('section', { class: 'card' },
       meter('Bills', billTotal, budgetFor('Bills'), billTotal ? `${money(billPaid)} paid so far` : null),
       SPENDING.map((c) => [c, sum(entries.filter((s) => s.category === c))])
         .filter(([c, n]) => n || budgetFor(c) !== null)
-        .map(([c, n]) => meter(c, n, budgetFor(c)))),
+        .map(([c, n]) => meter(c, n, budgetFor(c))),
+      h('small', { class: 'muted' }, showingAll() ? 'Bills on private lists are not included.'
+        : `Bills count when you are set to pay them or they are on your private lists.${unclaimed ? ` ${money(unclaimed)} of shared bills has no one set to pay.` : ''}`)),
     entries.length > 0 && h('h2', {}, 'Spending'),
     entries.map((s) => h('div', { class: 'row' },
       h('div', { class: 'line-body' }, h('span', { class: 'title' }, s.note || s.category),
         h('small', {}, [niceDay(s.day), s.category, s.created_by !== state.user.id && nameOf(s.created_by)].filter(Boolean).join(' · '))),
       h('b', {}, money(s.amount)),
-      h('button', { class: 'icon', 'aria-label': 'Delete', onclick: async () => {
-        if (!confirm(`Delete ${money(s.amount)} for everyone?`)) return;
+      s.created_by === state.user.id && h('button', { class: 'icon', 'aria-label': 'Delete', onclick: async () => {
+        if (!confirm(`Delete ${money(s.amount)}?`)) return;
         await run(db.from('spending').delete().eq('id', s.id)); await reloadTable('spending');
       } }, '×'))),
+    shareCard(),
   ];
 }
 

@@ -1,7 +1,7 @@
 // Offline support. The last data seen is kept on this device, and changes made without a connection
 // wait in a queue that is replayed, in order, once the server can be reached again.
 const SYNCED = ['members', 'spaces', 'items', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets'];
-const KEYS = { meals: ['day'], prices: ['store', 'item'], budgets: ['category'], members: ['user_id'] };
+const KEYS = { meals: ['day'], prices: ['store', 'item'], budgets: ['user_id', 'category'], members: ['user_id'] };
 const sync = { userId: null, cache: {}, outbox: [], down: false, onchange() {}, onsynced() {}, onfail() {} };
 
 function useOfflineStore(userId) {

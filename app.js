@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, recipes: [], chores: [], spending: [], budgets: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -177,7 +177,7 @@ let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
   const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets] = await Promise.all([
-    run(db.from('members').select('user_id,display_name')),
+    run(db.from('members').select('user_id,display_name,share_money')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
     run(db.from('items').select('*').or(`done_at.is.null,done_at.gte.${new Date(Date.now() - 60 * 864e5).toISOString()},kind.eq.bill`).order('created_at', { ascending: false }).limit(1000)),
