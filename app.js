@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M');
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', favorites: [], meals: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, favorites: [], meals: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -180,7 +180,7 @@ async function load() {
     run(db.from('members').select('user_id,display_name')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
-    run(db.from('items').select('*').or(`done_at.is.null,done_at.gte.${new Date(Date.now() - 60 * 864e5).toISOString()}`).order('created_at', { ascending: false }).limit(1000)),
+    run(db.from('items').select('*').or(`done_at.is.null,done_at.gte.${new Date(Date.now() - 60 * 864e5).toISOString()},kind.eq.bill`).order('created_at', { ascending: false }).limit(1000)),
     run(db.from('favorites').select('*').order('title')),
     run(db.from('meals').select('*')),
     run(db.from('packing').select('*').order('created_at')),
@@ -285,7 +285,8 @@ function parse(text) {
     else if (/\b(appointment|appt)\b/i.test(out.title)) out.kind = 'appointment';
     else if (/\bbill$/i.test(out.title)) out.kind = 'bill';
   }
-  // "$1,200" on something that reads like a bill is its amount.
+  // Anything typed on the Bills tab is a bill. Elsewhere "$1,200" counts if it reads like one.
+  if (state.view === 'Bills') { out.kind = 'bill'; out.event = false; }
   if (!out.kind || out.kind === 'bill') {
     const price = out.title.match(/(^|\s)\$(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?(?=\s|$)/);
     if (price && (out.kind === 'bill' || /\b(rent|mortgage|payment|insurance|bill)\b/i.test(out.title))) {
@@ -326,6 +327,7 @@ async function addItem(text) {
     if (!space) return;
     row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred, repeat: p.repeat, kind: p.kind, is_event: !!KINDS[p.kind]?.icon, end_date: p.end, amount: p.amount };
     if (state.view === 'Today' && state.filter !== 'all') state.filter = space.id;
+    if (p.date && state.view === 'Bills') state.billMonth = p.date.slice(0, 7);
     if (p.date && state.view === 'Today' && p.date > today()) toast(`Added for ${niceDay(p.date)}. See it in Calendar.`);
     else if (p.repeat) toast(`Repeats ${p.repeat}. Tap it to change.`);
   }
@@ -387,7 +389,7 @@ async function drawPush(box) {
   box.replaceChildren(
     h('div', { class: 'muted' }, 'Notifications on this device'),
     option('on_partner', 'When someone adds something shared'),
-    option('on_due', 'When a task with a time is due'),
+    option('on_due', 'Tasks, events and bills that are due'),
     weatherOption(saved, sub.endpoint),
     summaryOption(saved, sub.endpoint),
     h('button', { type: 'button', class: 'secondary', onclick: act(disablePush) }, 'Turn off'));
@@ -463,8 +465,23 @@ function editItem(item) {
   }
   where.addEventListener('change', syncWho);
   syncWho();
+  const category = h('select', {}, h('option', { value: '' }, 'None'), CATEGORIES.map((c) => h('option', { value: c }, c)));
+  category.value = item.category || '';
+  const autopay = h('input', { type: 'checkbox' });
+  autopay.checked = !!item.autopay;
+  const remind = h('select', {}, [[0, 'On the day only'], [1, '1 day before'], [3, '3 days before'], [7, '1 week before']].map(([v, label]) => h('option', { value: v }, label)));
+  remind.value = String(item.remind_days || 0);
+  const payUrl = h('input', { type: 'url', pattern: 'https://.*', maxlength: 500, placeholder: 'https://', value: item.pay_url || '' });
+  const note = h('input', { maxlength: 500, placeholder: 'No account or card numbers', value: item.note || '' });
+  const billFields = h('div', { class: 'push' },
+    h('label', { class: 'field' }, 'Category', category),
+    h('label', {}, autopay, ' Paid automatically (autopay)'),
+    h('label', { class: 'field' }, 'Remind me', remind),
+    h('label', { class: 'field' }, 'Payment website', payUrl),
+    h('label', { class: 'field' }, 'Note', note));
   function sync() {
-    amountField.hidden = kind.value !== 'bill';
+    billFields.hidden = amountField.hidden = kind.value !== 'bill';
+    payUrl.disabled = kind.value !== 'bill';
     date.required = !!repeat.value || !!KINDS[kind.value]?.icon;
     endField.hidden = kind.value !== 'vacation';
     end.min = date.value;
@@ -477,11 +494,16 @@ function editItem(item) {
     const change = { title: title.value.trim(), space_id: where.value };
     if (isTask) Object.assign(change, { due_date: date.value || null, due_time: time.value || null, repeat: repeat.value || null, kind: kind.value || null, is_event: !!KINDS[kind.value]?.icon, end_date: kind.value === 'vacation' && date.value && end.value >= date.value ? end.value : null,
       amount: kind.value === 'bill' && amount.value !== '' ? Number(amount.value) : null, assigned_to: whoField.hidden ? null : who.value || null });
+    if (isTask) {
+      const bill = change.kind === 'bill';
+      Object.assign(change, { category: bill ? category.value || null : null, autopay: bill && autopay.checked, remind_days: bill ? Number(remind.value) : 0,
+        pay_url: bill ? safeUrl(payUrl.value.trim()) : null, note: bill ? note.value.trim() || null : null });
+    }
     if (change.is_event) change.done_at = null;
-    await run(db.from('items').update(change).eq('id', item.id));
+    await run(item.id ? db.from('items').update(change).eq('id', item.id) : db.from('items').insert(change));
     d.close(); reload();
   } },
-    h('h2', {}, isTask ? 'Edit task' : 'Edit item'),
+    h('h2', {}, !item.id ? 'New bill' : item.kind === 'bill' ? 'Edit bill' : isTask ? 'Edit task' : 'Edit item'),
     h('label', { class: 'field' }, 'Title', title),
     h('label', { class: 'field' }, 'List', where),
     isTask && h('label', { class: 'field' }, 'Type', kind),
@@ -491,14 +513,15 @@ function editItem(item) {
     isTask && endField,
     isTask && h('label', { class: 'field' }, 'Time', time),
     isTask && h('label', { class: 'field' }, 'Repeats', repeat),
-    isTask && !item.is_event && !item.done_at && h('div', { class: 'find' },
+    isTask && billFields,
+    isTask && item.id && !item.is_event && !item.done_at && h('div', { class: 'find' },
       h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); snooze(item, 1); } }, 'Snooze to tomorrow'),
       h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); snooze(item, 7); } }, 'Next week')),
     item.kind === 'vacation' && h('button', { type: 'button', class: 'secondary', onclick: () => packingList(item) }, '🧳 Packing list'),
     ['birthday', 'anniversary'].includes(item.kind) && h('button', { type: 'button', class: 'secondary', onclick: () => giftIdeas(item) }, '🎁 Gift ideas'),
     h('button', { type: 'submit', class: 'primary' }, 'Save'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
-    h('button', { type: 'button', class: 'danger', onclick: async () => {
+    item.id && h('button', { type: 'button', class: 'danger', onclick: async () => {
       if (!confirm(`Delete "${item.title}"?`)) return;
       await run(db.from('items').delete().eq('id', item.id));
       state.items = state.items.filter((x) => x.id !== item.id);
@@ -773,7 +796,7 @@ function render() {
   const sameView = $app.dataset.view === state.view;
   $app.dataset.view = state.view;
   loadWeather();
-  const v = { Today: todayView, Calendar: calendarView, Lists: listsView, Meals: mealsView }[state.view]();
+  const v = { Today: todayView, Calendar: calendarView, Bills: billsView, Lists: listsView, Meals: mealsView }[state.view]();
   const input = h('input', { id: 'new', 'aria-label': 'New entry', placeholder: v.placeholder, value: state.draft, maxlength: state.view === 'Lists' ? 5000 : 500, autocomplete: 'off', enterkeyhint: 'done',
     oninput: (e) => { state.draft = e.target.value; },
     // A one-line box drops line breaks, so turn a pasted list's lines into commas first.
@@ -798,7 +821,7 @@ function render() {
       state.draft = ''; document.getElementById('new').value = '';
       try { await addItem(text); } catch { state.draft = text; render(); }
     } }, input, h('button', { class: 'add', type: 'submit', 'aria-label': 'Add' }, '+')),
-    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, ['Today', 'Calendar', 'Lists', 'Meals'].map((n) =>
+    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, ['Today', 'Calendar', 'Bills', 'Lists', 'Meals'].map((n) =>
       h('button', { class: 'tab', 'aria-pressed': String(state.view === n), onclick: () => { state.view = n; state.draft = ''; render(); } }, n)))].filter(Boolean));
   if (focused && input.isConnected) { input.focus(); input.setSelectionRange(caret, caret); }
   if (sameView) { const s = $app.querySelector('.scroll'); if (s) s.scrollTop = scrollTop; }
