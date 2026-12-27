@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -176,7 +176,7 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid] = await Promise.all([
     run(db.from('members').select('user_id,display_name,share_money')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
@@ -190,9 +190,10 @@ async function load() {
     run(db.from('chores').select('*').order('created_at')),
     run(db.from('spending').select('*').order('created_at')),
     run(db.from('budgets').select('*')),
+    run(db.from('bill_paid').select('*')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets });
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -205,7 +206,7 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
@@ -245,7 +246,11 @@ async function toggle(item) {
   item.done_at = before ? null : new Date().toISOString();
   item.done_by = before ? null : state.user.id;
   render();
-  try { await run(db.from('items').update({ done_at: item.done_at }).eq('id', item.id)); }
+  try {
+    // Marking a split bill unpaid clears everyone's marks too.
+    if (before && item.split) { await run(db.from('bill_paid').delete().eq('item_id', item.id)); state.bill_paid = state.bill_paid.filter((p) => p.item_id !== item.id); }
+    await run(db.from('items').update({ done_at: item.done_at }).eq('id', item.id));
+  }
   catch { item.done_at = before; render(); }
   reload();
 }
@@ -473,6 +478,7 @@ function editItem(item) {
   }
   where.addEventListener('change', syncWho);
   syncWho();
+  const splitter = isTask ? splitFields(item, where, amount, whoField) : null;
   const category = h('select', {}, h('option', { value: '' }, 'None'), CATEGORIES.map((c) => h('option', { value: c }, c)));
   category.value = item.category || '';
   const autopay = h('input', { type: 'checkbox' });
@@ -482,6 +488,7 @@ function editItem(item) {
   const payUrl = h('input', { type: 'url', pattern: 'https://.*', maxlength: 500, placeholder: 'https://', value: item.pay_url || '' });
   const note = h('input', { maxlength: 500, placeholder: 'No account or card numbers', value: item.note || '' });
   const billFields = h('div', { class: 'push' },
+    splitter?.el,
     h('label', { class: 'field' }, 'Category', category),
     h('label', {}, autopay, ' Paid automatically (autopay)'),
     h('label', { class: 'field' }, 'Remind me', remind),
@@ -489,6 +496,7 @@ function editItem(item) {
     h('label', { class: 'field' }, 'Note', note));
   function sync() {
     billFields.hidden = amountField.hidden = kind.value !== 'bill';
+    splitter?.sync();
     payUrl.disabled = kind.value !== 'bill';
     date.required = !!repeat.value || !!KINDS[kind.value]?.icon;
     endField.hidden = kind.value !== 'vacation';
@@ -508,6 +516,12 @@ function editItem(item) {
         pay_url: bill ? safeUrl(payUrl.value.trim()) : null, note: bill ? note.value.trim() || null : null });
     }
     if (change.is_event) change.done_at = null;
+    if (splitter) {
+      const split = change.kind === 'bill' ? splitter.value() : null;
+      if (split?.error) return toast(split.error);
+      change.split = split;
+      if (split) change.assigned_to = null;
+    }
     await run(item.id ? db.from('items').update(change).eq('id', item.id) : db.from('items').insert(change));
     d.close(); reload();
   } },

@@ -78,6 +78,7 @@ function billCounts(bill) {
   const space = spaceOf(bill);
   if (!space) return false;
   if (showingAll()) return space.shared;
+  if (bill.split) return !!bill.split.shares[state.user.id];
   return bill.assigned_to ? bill.assigned_to === state.user.id : !space.shared && space.owner_id === state.user.id;
 }
 
@@ -157,8 +158,11 @@ function moneyBody(month, shift) {
   const sum = (list) => list.reduce((a, s) => a + Number(s.amount), 0);
   const all = monthBills(month);
   const bills = all.filter((x) => billCounts(x.bill));
-  const unclaimed = showingAll() ? 0 : total(all.filter((x) => !x.bill.assigned_to && spaceOf(x.bill)?.shared).map((x) => x.bill));
-  const billTotal = total(bills.map((x) => x.bill)), billPaid = total(bills.filter((x) => !x.expected && x.bill.done_at).map((x) => x.bill));
+  const unclaimed = showingAll() ? 0 : total(all.filter((x) => !x.bill.assigned_to && !x.bill.split && spaceOf(x.bill)?.shared).map((x) => x.bill));
+  // On your own page a split bill counts only your part.
+  const counted = (x) => x.bill.split && !showingAll() ? shareOf(x.bill, state.user.id) : Number(x.bill.amount || 0);
+  const billTotal = bills.reduce((a, x) => a + counted(x), 0);
+  const billPaid = bills.reduce((a, x) => a + (x.bill.split && !showingAll() ? paidBy(x, state.user.id) : !x.expected && isPaid(x.bill) ? Number(x.bill.amount || 0) : 0), 0);
   const spent = sum(entries) + billTotal;
   const limits = ['Bills', ...SPENDING].map(budgetFor).filter((b) => b !== null);
   const budget = limits.length ? limits.reduce((a, b) => a + b, 0) : null;
@@ -180,7 +184,7 @@ function moneyBody(month, shift) {
         .filter(([c, n]) => n || budgetFor(c) !== null)
         .map(([c, n]) => meter(c, n, budgetFor(c))),
       h('small', { class: 'muted' }, showingAll() ? 'Bills on private lists are not included.'
-        : `Bills count when you are set to pay them or they are on your private lists.${unclaimed ? ` ${money(unclaimed)} of shared bills has no one set to pay.` : ''}`)),
+        : `Bills count when you are set to pay them or they are on your private lists. Split bills count your part.${unclaimed ? ` ${money(unclaimed)} of shared bills has no one set to pay.` : ''}`)),
     entries.length > 0 && h('h2', {}, 'Spending'),
     entries.map((s) => h('div', { class: 'row' },
       h('div', { class: 'line-body' }, h('span', { class: 'title' }, s.note || s.category),
