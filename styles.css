@@ -163,4 +163,8 @@ textarea{font:inherit;color:inherit;width:100%;border-radius:14px;border:1px sol
 .recipe ul,.recipe ol{margin:6px 0 12px;padding-left:20px}
 .offline{white-space:nowrap}
 .gone{display:none!important}
+.balance.short{color:#e5484d}
+.payday .balance{font-size:32px;letter-spacing:-.02em}
+h2.aisle{font-size:13px;color:var(--muted);margin:6px 0 -2px}
+.did{display:flex;flex-direction:column;font-size:14px;font-weight:600}
 .bank .balance{font-size:32px;letter-spacing:-.02em}

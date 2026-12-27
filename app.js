@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -178,7 +178,7 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals] = await Promise.all([
     run(db.from('members').select('user_id,display_name,share_money')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
@@ -193,9 +193,12 @@ async function load() {
     run(db.from('spending').select('*').order('created_at')),
     run(db.from('budgets').select('*')),
     run(db.from('bill_paid').select('*')),
+    run(db.from('settlements').select('*')),
+    run(db.from('paydays').select('*')),
+    run(db.from('goals').select('*').order('created_at')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid });
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -208,7 +211,7 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid', 'settlements', 'paydays', 'goals']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
@@ -244,6 +247,8 @@ async function toggleStar(item) {
 }
 
 async function toggle(item) {
+  // A split bill asks whose part was paid.
+  if (!item.done_at && item.split) return splitSheet(item);
   const before = item.done_at;
   item.done_at = before ? null : new Date().toISOString();
   item.done_by = before ? null : state.user.id;
@@ -252,6 +257,7 @@ async function toggle(item) {
     // Marking a split bill unpaid clears everyone's marks too.
     if (before && item.split) { await run(db.from('bill_paid').delete().eq('item_id', item.id)); state.bill_paid = state.bill_paid.filter((p) => p.item_id !== item.id); }
     await run(db.from('items').update({ done_at: item.done_at }).eq('id', item.id));
+    if (!item.done_at) item.paid_by = null;
   }
   catch { item.done_at = before; render(); }
   reload();
@@ -578,6 +584,7 @@ function settings() {
       code.textContent = await run(db.rpc('create_invite'));
     } }, 'Create invite code'),
     code,
+    h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); backup(); } }, 'Download a backup'),
     h('div', { class: 'muted' }, 'A code works once and expires in 7 days.'),
     h('button', { type: 'button', class: 'secondary', onclick: () => { d.close(); changePassword(); } }, 'Change password'),
     h('button', { class: 'primary' }, 'Close'),
@@ -712,6 +719,7 @@ function todayView() {
       done.length > 0 && h('button', { class: 'textbtn', 'aria-expanded': String(state.showDone), onclick: () => { state.showDone = !state.showDone; render(); } },
         `${state.showDone ? 'Hide' : 'Show'} done today (${done.length})`),
       state.showDone && done.map((i) => row(i)),
+      activityBlock(),
       h('h2', {}, 'Dinner'),
       mealLine(t, 'Tonight'),
       choresDue().length > 0 && [h('h2', {}, 'Chores'), choresDue().map(choreRow)],
@@ -801,8 +809,9 @@ function listsView() {
       tabs,
       h('div', { class: 'scroll' },
         list && favoriteBar(list),
-        open.map((i) => row(i)),
+        list?.kind === 'grocery' ? groceryRows(open) : open.map((i) => row(i)),
         !items.length && h('div', { class: 'empty' }, 'This list is empty.'),
+        list?.kind === 'grocery' && got.length > 0 && h('h2', {}, 'In the cart'),
         got.map((i) => row(i)),
         list?.kind === 'grocery' && h('button', { class: 'textbtn', onclick: () => addSpending('Groceries') }, 'Log what you spent'),
         got.length > 0 && h('button', { class: 'textbtn', onclick: async () => {

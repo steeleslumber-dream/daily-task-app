@@ -168,6 +168,8 @@ function moneyBody(month, shift) {
   const budget = limits.length ? limits.reduce((a, b) => a + b, 0) : null;
   return [
     !showingAll() && bankCard(),
+    !showingAll() && paydayCard(),
+    owedCards(),
     combined() && h('nav', { class: 'pills' }, ['Mine', 'Household'].map((n) => pill(n, state.moneyAll === (n === 'Household'), () => { state.moneyAll = n === 'Household'; render(); }))),
     h('section', { class: 'card' },
       h('div', { class: 'month' },
@@ -194,6 +196,7 @@ function moneyBody(month, shift) {
         if (!confirm(`Delete ${money(s.amount)}?`)) return;
         await run(db.from('spending').delete().eq('id', s.id)); await reloadTable('spending');
       } }, '×'))),
+    goalsBlock(),
     shareCard(),
   ];
 }

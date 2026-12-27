@@ -122,15 +122,21 @@ function billRow({ bill, day, expected }) {
 // Confirm what was actually paid; a repeating bill's next copy starts from this amount.
 function payBill(bill) {
   const amount = h('input', { type: 'number', min: 0, max: 99999999, step: '0.01', inputmode: 'decimal', value: bill.amount ?? '' });
+  // For a split bill, note who fronted the money so the other part can be paid back.
+  const payer = sharers(bill).length > 0 && h('select', {},
+    state.members.map((m) => h('option', { value: m.user_id }, m.user_id === state.user.id ? 'I paid all of it' : `${m.display_name} paid all of it`)),
+    h('option', { value: '' }, 'We each paid our own part'));
+  if (payer) payer.value = state.user.id;
   const d = sheet(h('form', { onsubmit: async (e) => {
     e.preventDefault();
-    await run(db.from('items').update({ amount: amount.value === '' ? null : Number(amount.value), done_at: new Date().toISOString() }).eq('id', bill.id));
+    await run(db.from('items').update({ amount: amount.value === '' ? null : Number(amount.value), done_at: new Date().toISOString(), ...(payer && { paid_by: payer.value || null }) }).eq('id', bill.id));
     d.close(); toast('Marked paid'); reload();
   } },
     h('h2', {}, bill.title),
     bill.note && h('div', { class: 'muted' }, bill.note),
     safeUrl(bill.pay_url) && h('a', { class: 'secondary link', href: bill.pay_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open payment site ↗'),
     h('label', { class: 'field' }, 'Amount paid ($)', amount),
+    payer && h('label', { class: 'field' }, 'Who paid?', payer),
     h('button', { class: 'primary' }, 'Mark paid'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel')));
 }
