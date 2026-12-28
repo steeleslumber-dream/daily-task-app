@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], households: [], mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], households: [], contacts: [], contactQuery: '', mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -180,7 +180,7 @@ function showSetup() {
 let loadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals, households] = await Promise.all([
+  const [members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals, households, contacts] = await Promise.all([
     run(db.from('members').select('user_id,display_name,share_money')),
     run(db.from('spaces').select('*').order('created_at')),
     // Open items plus anything finished in the last 60 days.
@@ -199,9 +199,10 @@ async function load() {
     run(db.from('paydays').select('*')),
     run(db.from('goals').select('*').order('created_at')),
     run(db.from('households').select('*')),
+    run(db.from('contacts').select('*').order('name')),
   ]);
   if (seq !== loadSeq || !state.user) return;
-  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals, households });
+  Object.assign(state, { members, spaces, items, favorites, meals, packing, gift_ideas, prices, recipes, chores, spending, budgets, bill_paid, settlements, paydays, goals, households, contacts });
   state.me = members.find((m) => m.user_id === state.user.id) || null;
 }
 let reloadTimer;
@@ -214,7 +215,7 @@ let channel;
 function listen() {
   if (channel) return;
   channel = db.channel('household');
-  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid', 'settlements', 'paydays', 'goals', 'households']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
+  for (const table of ['items', 'spaces', 'members', 'favorites', 'meals', 'packing', 'gift_ideas', 'prices', 'recipes', 'chores', 'spending', 'budgets', 'bill_paid', 'settlements', 'paydays', 'goals', 'households', 'contacts']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, reload);
   channel.subscribe((s) => { if (s === 'SUBSCRIBED') reload(); });
 }
 
@@ -797,7 +798,7 @@ function render() {
   const sameView = $app.dataset.view === state.view;
   $app.dataset.view = state.view;
   loadWeather();
-  const v = { Today: todayView, Calendar: calendarView, Bills: billsView, Lists: listsView, Meals: mealsView }[state.view]();
+  const v = { Today: todayView, Calendar: calendarView, Bills: billsView, Lists: listsView, Meals: mealsView, Contacts: contactsView }[state.view]();
   const input = h('input', { id: 'new', 'aria-label': 'New entry', placeholder: v.placeholder, value: state.draft, maxlength: state.view === 'Lists' ? 5000 : 500, autocomplete: 'off', enterkeyhint: 'done',
     oninput: (e) => { state.draft = e.target.value; },
     // A one-line box drops line breaks, so turn a pasted list's lines into commas first.
@@ -824,7 +825,7 @@ function render() {
       state.draft = ''; document.getElementById('new').value = '';
       try { await addItem(text); } catch { state.draft = text; render(); }
     } }, input, h('button', { class: 'add', type: 'submit', 'aria-label': 'Add' }, '+')),
-    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, ['Today', 'Calendar', 'Bills', 'Lists', 'Meals'].map((n) =>
+    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, ['Today', 'Calendar', 'Bills', 'Lists', 'Meals', 'Contacts'].map((n) =>
       h('button', { class: 'tab', 'aria-pressed': String(state.view === n), onclick: () => { state.view = n; state.draft = ''; render(); } }, n)))].filter(Boolean));
   if (focused && input.isConnected) { input.focus(); input.setSelectionRange(caret, caret); }
   if (sameView) { const s = $app.querySelector('.scroll'); if (s) s.scrollTop = scrollTop; }
@@ -848,7 +849,7 @@ db.auth.onAuthStateChange((event, session) => {
     if (user && recovering) return showNewPassword();
     if (user) return start().catch(() => toast('Could not load. Check your connection.'));
     if (channel) { db.removeChannel(channel); channel = null; }
-    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], prices: [], packing: [], gift_ideas: [], recipes: [], chores: [], spending: [], budgets: [], who: '', filter: 'all', list: null, view: 'Today', draft: '' });
+    Object.assign(state, { me: null, members: [], spaces: [], items: [], favorites: [], meals: [], prices: [], packing: [], gift_ideas: [], recipes: [], chores: [], spending: [], budgets: [], contacts: [], contactQuery: '', who: '', filter: 'all', list: null, view: 'Today', draft: '' });
     document.querySelectorAll('dialog').forEach((d) => d.close());
     showSignIn();
   });
