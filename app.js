@@ -47,6 +47,7 @@ const KINDS = {
   vacation: { label: 'Vacation', plural: 'Vacations', icon: '🌴' },
   holiday: { label: 'Holiday', plural: 'Holidays', icon: '🎉' },
   appointment: { label: 'Appointment', plural: 'Appointments', icon: '📍' },
+  school: { label: 'School', plural: 'School', icon: '🏫' },
   bill: { label: 'Bill', plural: 'Bills' },
 };
 // An event covers its repeat dates, or every day from its start to its end.
@@ -306,6 +307,8 @@ function parse(text) {
     else if (/\b(appointment|appt)\b/i.test(out.title)) out.kind = 'appointment';
     else if (/\bbill$/i.test(out.title)) out.kind = 'bill';
   }
+  // "#school" anywhere marks a school date.
+  out.title = out.title.replace(/(^|\s)#school(?=\s|$)/i, () => { out.kind = 'school'; return ''; }).trim();
   // Anything typed on the Bills tab is a bill. Elsewhere "$1,200" counts if it reads like one.
   if (state.view === 'Bills') { out.kind = 'bill'; out.event = false; }
   if (!out.kind || out.kind === 'bill') {
