@@ -57,7 +57,7 @@ function contactsView() {
     list.replaceChildren(...(found.length ? found.map(contactCard)
       : [h('div', { class: 'empty' }, q ? 'No matches.' : 'No contacts yet. Try the doctor, daycare or a neighbor.')]));
   };
-  const box = h('input', { type: 'search', class: 'find', placeholder: 'Search contacts', 'aria-label': 'Search contacts', value: state.contactQuery,
+  const box = h('input', { type: 'search', class: 'contact-search', placeholder: 'Search contacts', 'aria-label': 'Search contacts', value: state.contactQuery,
     oninput: (e) => { state.contactQuery = e.target.value; draw(); } });
   draw();
   return { title: 'Contacts', sub: `${state.contacts.length} saved`, nodock: true,
