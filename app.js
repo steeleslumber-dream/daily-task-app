@@ -270,7 +270,7 @@ async function toggle(item) {
 function parse(text) {
   const out = { title: text, space: null, date: null, time: null, starred: false, repeat: null, kind: null, end: null, amount: null };
   out.title = out.title.replace(/(^|\s)!(?=\s|$)/, (m, sp) => { out.starred = true; return sp; });
-  for (const s of taskSpaces().filter((x) => x.owner_id === state.user.id || x.shared)) {
+  for (const s of taskSpaces().filter((x) => x.owner_id === state.user.id || x.shared).sort((a, b) => (b.owner_id === state.user.id) - (a.owner_id === state.user.id))) {
     const re = new RegExp(`(^|\\s)#${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`, 'i');
     if (!out.space && re.test(out.title)) { out.space = s; out.title = out.title.replace(re, ' '); }
   }
