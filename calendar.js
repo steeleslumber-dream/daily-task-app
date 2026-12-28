@@ -2,10 +2,10 @@
 // The calendar tab: a season banner, countdowns, a colour-coded month and the day's plans.
 
 // Every colour here is dark enough for white text.
-const CAL_COLORS = { birthday: '#be185d', anniversary: '#9f1239', appointment: '#1d4ed8', vacation: '#b45309', holiday: '#6d28d9', school: '#0369a1', bill: '#0f6b63' };
-const FILL_ORDER = ['birthday', 'anniversary', 'appointment', 'school', 'vacation', 'holiday', 'bill'];
+const CAL_COLORS = { birthday: '#be185d', anniversary: '#9f1239', appointment: '#1d4ed8', vacation: '#b45309', holiday: '#6d28d9', school: '#0369a1', event: '#a21caf', bill: '#0f6b63' };
+const FILL_ORDER = ['birthday', 'anniversary', 'appointment', 'event', 'school', 'vacation', 'holiday', 'bill'];
 const calColor = (item) => CAL_COLORS[item.kind] || (spaceOf(item)?.color === '#b42350' ? '#b42350' : '#4338ca');
-const COUNT_LOOKS = { birthday: '#db2777,#831843', anniversary: '#be123c,#4c0519', appointment: '#2563eb,#1e3a8a', vacation: '#c2410c,#7c2d12', holiday: '#7c3aed,#4c1d95', school: '#0284c7,#0c4a6e' };
+const COUNT_LOOKS = { birthday: '#db2777,#831843', anniversary: '#be123c,#4c0519', appointment: '#2563eb,#1e3a8a', vacation: '#c2410c,#7c2d12', holiday: '#7c3aed,#4c1d95', school: '#0284c7,#0c4a6e', event: '#c026d3,#701a75' };
 
 // Winter, spring, summer, autumn: banner colours and the line drawing on them.
 const SEASONS = [
