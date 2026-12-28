@@ -720,14 +720,14 @@ function todayView() {
   whoSelect.value = state.who;
   return {
     title: 'Today', sub: `${finished} of ${current.length} tasks done`, ring,
-    body: [h('div', { class: 'scroll' },
+    body: [h('div', { class: 'scroll columns' }, h('div', { class: 'col' },
       // Official weather warnings stay on top; everything else sits under the forecast.
       alerts.slice(0, weather.alerts.length),
       weatherCard(),
       alerts.slice(weather.alerts.length),
       h('h2', {}, 'Today’s plans'),
       plans,
-      !plans.length && h('div', { class: 'muted' }, 'No events today.'),
+      !plans.length && h('div', { class: 'muted' }, 'No events today.')), h('div', { class: 'col' },
       h('h2', {}, 'Tasks'),
       h('nav', { class: 'pills', 'aria-label': 'Filter tasks' },
         [{ id: 'all', label: 'All' }, ...taskSpaces().map((s) => ({ id: s.id, label: spaceLabel(s) }))]
@@ -738,7 +738,7 @@ function todayView() {
       done.length > 0 && h('button', { class: 'textbtn', 'aria-expanded': String(state.showDone), onclick: () => { state.showDone = !state.showDone; render(); } },
         `${state.showDone ? 'Hide' : 'Show'} done today (${done.length})`),
       state.showDone && done.map((i) => row(i)),
-      activityBlock(),
+      activityBlock()), h('div', { class: 'col' },
       h('h2', {}, 'Dinner'),
       mealLine(t, 'Tonight'),
       choresDue().length > 0 && [h('h2', {}, 'Chores'), choresDue().map(choreRow)],
@@ -747,7 +747,7 @@ function todayView() {
       !week.length && h('div', { class: 'muted' }, 'A quiet week.'),
       lists.length > 0 && h('h2', {}, 'Lists'),
       lists.length > 0 && h('div', { class: 'pills' }, lists.map((s) => h('button', { class: 'pill', onclick: () => { state.view = 'Lists'; state.list = s.id; state.draft = ''; render(); } },
-        `${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`))))],
+        `${s.name} ${state.items.filter((i) => i.space_id === s.id && !i.done_at).length}`)))))],
     placeholder: 'Add a task… try #work',
   };
 }

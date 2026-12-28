@@ -203,3 +203,34 @@ header.compact h1{margin:0;font-size:24px}
 .row.solid .meta,.row.solid .title,.row.solid .star,.row.solid .check.mark{color:#fff;text-shadow:none}
 .row.solid .check span{border-color:#fff;color:#fff}
 .row.solid.done .check span{background:transparent}
+
+/* wide screens */
+.col{display:contents}
+.days em,.days small{display:none}
+@media (min-width:900px){
+  #app{position:relative;max-width:1440px;padding:24px 24px 18px 224px}
+  .tabs{position:absolute;left:24px;top:24px;width:176px;flex-direction:column}
+  .tab{flex:none;height:48px;text-align:left;padding:0 18px;font-size:15px}
+  .dock{width:100%;max-width:640px;align-self:center}
+  .scroll{margin:0;padding:2px 4px 20px}
+  .scroll.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-content:start;align-items:start}
+  .columns>.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+  .scroll.calpage{grid-template-columns:minmax(0,1fr) 320px}
+  #app:is([data-view=Bills],[data-view=Lists],[data-view=Meals])>:not(header,.tabs){width:100%;max-width:760px;align-self:center}
+  .count{font-size:13px}
+  .days{gap:4px}
+  .days button{display:flex;flex-direction:column;align-items:stretch;gap:2px;height:auto;min-height:96px;min-width:0;padding:4px;border-radius:14px;border:1px solid var(--line);text-align:left}
+  .days button>span{margin:0;width:30px;height:30px;border-radius:10px}
+  .days i{display:none}
+  .days em{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:1px 6px;border-radius:6px;background:var(--f);color:#fff;font-style:normal;font-size:11px;font-weight:700}
+  .days small{display:block;font-size:11px;font-weight:700;padding:0 6px}
+  .days .trip.first{border-radius:20px 8px 8px 20px}
+  .days .trip.last{border-radius:8px 20px 20px 8px}
+  .days .trip{border-radius:8px}
+  .days .trip.first.last{border-radius:20px}
+  .days [aria-pressed=true]{border:2px solid var(--on)}
+}
+@media (min-width:1200px){
+  .scroll.columns:not(.calpage){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .scroll.calpage{grid-template-columns:minmax(0,1fr) 380px}
+}

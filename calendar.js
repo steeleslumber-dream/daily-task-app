@@ -37,7 +37,7 @@ function seasonBanner(y, m, shift) {
 function countdowns(events) {
   const t = today(), year = Number(t.slice(0, 4));
   const coming = [
-    ...events.map((i) => ({ title: i.title, kind: i.kind, day: i.repeat ? nextAfter(i, t) : i.due_date })),
+    ...events.filter((i) => !/^no /i.test(i.title)).map((i) => ({ title: i.title, kind: i.kind, day: i.repeat ? nextAfter(i, t) : i.due_date })),
     // Eves would crowd out the day itself.
     ...[...usHolidays(year), ...usHolidays(year + 1)].filter((x) => !x.title.endsWith('Eve')).map((x) => ({ ...x, kind: 'holiday' })),
   ].filter((c) => c.day && c.day > t).sort((a, b) => a.day.localeCompare(b.day)).slice(0, 3);
@@ -72,12 +72,16 @@ function calendarView() {
     const top = special.sort((a, b) => FILL_ORDER.indexOf(a.kind) - FILL_ORDER.indexOf(b.kind))[0];
     const names = [...holidays(k), ...eventsOn(k)].map((i) => i.title);
     const marked = !!(trip || top || due.length);
+    // Names inside the box, shown on wide screens only.
+    const chips = [...holidays(k).map((x) => [x.title, CAL_COLORS.holiday]), ...eventsOn(k).map((i) => [i.title, calColor(i)]), ...due.map((i) => [i.title, calColor(i)])];
     // Plain tasks only get a dot, so the colours stay special.
     cells.push(h('button', { class: [trip && 'trip', trip && trip.due_date === k && 'first', trip && trip.end_date === k && 'last', k === today() && 'today'].filter(Boolean).join(' '),
       'aria-pressed': String(k === state.day),
       'aria-label': [niceDay(k, { month: 'long', day: 'numeric' }), ...names, marked && !names.length && 'has entries'].filter(Boolean).join(', '),
       onclick: () => { state.day = k; render(); } },
-      h('span', { class: top ? 'fill' : '', style: top && `--f:${CAL_COLORS[top.kind] || '#4338ca'}` }, String(d), !top && due.length > 0 && h('i'))));
+      h('span', { class: top ? 'fill' : '', style: top && `--f:${CAL_COLORS[top.kind] || '#4338ca'}` }, String(d), !top && due.length > 0 && h('i')),
+      chips.slice(0, 3).map(([title, color]) => h('em', { style: `--f:${color}`, 'aria-hidden': 'true' }, title)),
+      chips.length > 3 && h('small', { 'aria-hidden': 'true' }, `+${chips.length - 3} more`)));
   }
 
   const tint = (el, color) => { el.classList.add('solid'); el.style.setProperty('--c', color); return el; };
@@ -110,19 +114,19 @@ function calendarView() {
   typeSelect.value = state.type;
   return {
     title: 'Calendar', compact: true,
-    body: [h('div', { class: 'scroll' },
+    body: [h('div', { class: 'scroll columns calpage' }, h('div', { class: 'col' },
       seasonBanner(y, m, shift),
       countdowns(events),
       h('section', { class: 'cal' },
         h('div', { class: 'grid muted' }, ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => h('span', {}, d))),
-        h('div', { class: 'days' }, cells)),
+        h('div', { class: 'days' }, cells))), h('div', { class: 'col' },
       h('div', { class: 'dayhead' }, h('b', {}, niceDay(state.day, { weekday: 'long', month: 'short', day: 'numeric' })), typeSelect),
       dayRows,
       !dayRows.length && h('div', { class: 'muted' }, state.type ? 'Nothing of this type on this day.' : 'Nothing planned. Add something below.'),
       billSummary(state.month),
       h('h2', {}, 'Upcoming'),
       upcomingRows,
-      !later.length && h('div', { class: 'muted' }, state.type ? 'Nothing of this type coming up.' : 'Nothing else coming up.'))],
+      !later.length && h('div', { class: 'muted' }, state.type ? 'Nothing of this type coming up.' : 'Nothing else coming up.')))],
     placeholder: 'Add on this day…',
   };
 }
