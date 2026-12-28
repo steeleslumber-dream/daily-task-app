@@ -606,6 +606,7 @@ function settings() {
     h('label', { class: 'field' }, 'Appearance', theme),
     shares,
     push,
+    siriSettings(),
     h('button', { type: 'button', class: 'secondary', onclick: async () => {
       code.textContent = await run(db.rpc('create_invite'));
     } }, 'Create invite code'),
