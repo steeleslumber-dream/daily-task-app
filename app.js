@@ -6,7 +6,7 @@ const linkError = new URLSearchParams(location.hash.slice(1)).get('error_descrip
 const db = withOffline(window.supabase.createClient('https://atlguqzaewavwgsmopxf.supabase.co', 'sb_publishable_7R-0jRhDntY_IqBk9QquzQ_IAd12I6M'));
 
 const $app = document.getElementById('app');
-const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], households: [], contacts: [], contactQuery: '', mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
+const state = { user: null, me: null, members: [], spaces: [], items: [], view: 'Today', filter: 'all', list: null, day: null, month: null, showDone: false, draft: '', type: '', who: '', billMonth: null, moneyView: false, moneyAll: false, recipes: [], chores: [], spending: [], budgets: [], bill_paid: [], settlements: [], paydays: [], goals: [], households: [], contacts: [], contactQuery: '', kid: '', mealWeek: 0, mealType: 'Quick', favorites: [], meals: [], prices: [], packing: [], gift_ideas: [] };
 
 // ---------- small helpers ----------
 function h(tag, props, ...kids) {
@@ -352,6 +352,8 @@ async function addItem(text) {
     const space = p.space || state.spaces.find((s) => s.id === state.filter && state.view === 'Today') || taskSpaces().find((s) => s.name === 'Home') || mine('Work') || taskSpaces()[0];
     if (!space) return;
     row = { space_id: space.id, title: p.title, due_date: p.date || (state.view === 'Calendar' ? state.day : today()), due_time: p.time, starred: p.starred, repeat: p.repeat, kind: p.kind, is_event: !!KINDS[p.kind]?.icon, end_date: p.end, amount: p.amount };
+    // Don't let a child filter hide what was just added.
+    if (state.kid && !forKid(row)) state.kid = '';
     if (state.view === 'Today' && state.filter !== 'all') state.filter = space.id;
     if (p.date && state.view === 'Bills') state.billMonth = p.date.slice(0, 7);
     if (p.date && state.view === 'Today' && p.date > today()) toast(`Added for ${niceDay(p.date)}. See it in Calendar.`);
@@ -602,6 +604,7 @@ function settings() {
   const d = sheet(h('form', { method: 'dialog' },
     h('h2', {}, 'Settings'),
     householdNameField(),
+    ...(kidsField() || []),
     h('div', { class: 'muted' }, 'Members: ' + state.members.map((m) => m.display_name).join(', ')),
     h('label', { class: 'field' }, 'Appearance', theme),
     shares,
@@ -632,11 +635,12 @@ function row(item, extra, preview, canSnooze) {
     item.kind === 'vacation' && packedCount(item),
     done && item.done_by && item.done_by !== state.user.id && `Done by ${nameOf(item.done_by)}`,
     !done && item.created_by && item.created_by !== state.user.id && `Added by ${nameOf(item.created_by)}`].filter(Boolean).join(' · ');
+  const tags = kidsIn(item);
   return h('div', { class: done ? 'row done' : 'row', style: `--c:${colorOf(s)}` },
     fixed ? h('div', { class: 'check mark', 'aria-hidden': 'true' }, item.is_event ? KINDS[item.kind]?.icon || '♥' : '↻')
       : h('button', { class: 'check', 'aria-label': (done ? 'Undo ' : 'Complete ') + item.title, onclick: () => toggle(item) }, h('span', {}, done ? '✓' : '')),
     h('button', { class: 'body', 'aria-label': 'Edit ' + item.title, onclick: () => editItem(item) },
-      h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta), item.note && h('span', { class: 'note' }, item.note)),
+      h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta), tags.length > 0 && h('span', { class: 'tags' }, tags.map((n) => h('span', { class: 'tag' }, n))), item.note && h('span', { class: 'note' }, item.note)),
     canSnooze && !done && h('button', { class: 'star', 'aria-label': 'Snooze to tomorrow: ' + item.title, onclick: () => snooze(item, 1) }, '⏭︎'),
     s.kind === 'grocery' && h('button', { class: favoriteOf(s.id, item.title) ? 'star on' : 'star', 'aria-pressed': String(!!favoriteOf(s.id, item.title)),
       'aria-label': 'Favorite: ' + item.title, onclick: () => toggleFavorite(item) }, favoriteOf(s.id, item.title) ? '★' : '☆'),
@@ -710,20 +714,20 @@ function todayView() {
   const tasks = all.filter((i) => !i.is_event), events = all.filter((i) => i.is_event);
   const current = tasks.filter((i) => i.done_at ? iso(new Date(i.done_at)) === t : !dueOn(i) || dueOn(i) <= t);
   if (state.who && !state.members.some((m) => m.user_id === state.who)) state.who = '';
-  const shown = current.filter((i) => inFilter(i) && (!state.who || i.assigned_to === state.who));
+  const shown = current.filter((i) => inFilter(i) && forKid(i) && (!state.who || i.assigned_to === state.who));
   const open = shown.filter((i) => !i.done_at).sort(byStarThenWhen);
   const done = shown.filter((i) => i.done_at);
   // The ring and the plans cover the whole day, whichever task filter is picked.
   const finished = current.filter((i) => i.done_at).length;
   const pct = current.length ? finished / current.length : 0;
-  const plans = [...holidaysOn(t).map(holidayRow), ...events.filter((i) => onDay(i, t)).sort(byStarThenWhen).map((i) => row(i))];
+  const plans = [...(state.kid ? [] : holidaysOn(t).map(holidayRow)), ...events.filter((i) => onDay(i, t) && forKid(i)).sort(byStarThenWhen).map((i) => row(i))];
   const c = 2 * Math.PI * 36;
   const ring = h('div', { class: 'ring' },
     h('svg', { width: 88, height: 88, viewBox: '0 0 88 88', 'aria-hidden': 'true' },
       h('circle', { class: 'track', cx: 44, cy: 44, r: 36 }),
       h('circle', { class: 'fill', cx: 44, cy: 44, r: 36, 'stroke-dasharray': `${pct * c} ${c}`, transform: 'rotate(-90 44 44)', opacity: pct ? 1 : 0 })),
     h('b', {}, Math.round(pct * 100) + '%'));
-  const count = (id) => current.filter((i) => !i.done_at && (id === 'all' || spaceOf(i)?.name === filterName(id))).length;
+  const count = (id) => current.filter((i) => !i.done_at && forKid(i) && (id === 'all' || spaceOf(i)?.name === filterName(id))).length;
   const alerts = dashboardAlerts(tasks, events);
   const week = weekAhead(tasks, events);
   const lists = listSpaces();
@@ -745,6 +749,7 @@ function todayView() {
       h('nav', { class: 'pills', 'aria-label': 'Filter tasks' },
         [{ id: 'all', label: 'All' }, ...filters.map((s) => ({ id: s.id, label: s.name }))]
           .map((p) => pill(`${p.label} ${count(p.id)}`, state.filter === p.id, () => { state.filter = p.id; render(); }))),
+      kidPills(),
       state.members.length > 1 && h('label', { class: 'field' }, whoSelect),
       open.map((i) => row(i, i.due_date && i.due_date < t ? `From ${niceDay(i.due_date)}` : null, false, true)),
       !open.length && h('div', { class: 'muted' }, done.length ? 'All clear. Nice work.' : 'Nothing to do yet. Add a task below.'),

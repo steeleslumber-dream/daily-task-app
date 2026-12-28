@@ -53,8 +53,8 @@ function countdowns(events) {
 function calendarView() {
   const [y, m] = state.month.split('-').map(Number);
   const lead = new Date(y, m - 1, 1).getDay(), len = new Date(y, m, 0).getDate();
-  const wanted = (i) => !state.type || (i.kind || 'task') === state.type;
-  const holidays = (k) => !state.type || state.type === 'holiday' ? holidaysOn(k) : [];
+  const wanted = (i) => (!state.type || (i.kind || 'task') === state.type) && forKid(i);
+  const holidays = (k) => !state.kid && (!state.type || state.type === 'holiday') ? holidaysOn(k) : [];
   const tasks = state.items.filter((i) => isTaskItem(i) && i.due_date && !i.is_event);
   const events = state.items.filter((i) => isTaskItem(i) && i.is_event);
   const series = tasks.filter((i) => i.repeat && !i.done_at);
@@ -121,6 +121,7 @@ function calendarView() {
         h('div', { class: 'grid muted' }, ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => h('span', {}, d))),
         h('div', { class: 'days' }, cells))), h('div', { class: 'col' },
       h('div', { class: 'dayhead' }, h('b', {}, niceDay(state.day, { weekday: 'long', month: 'short', day: 'numeric' })), typeSelect),
+      kidPills(),
       dayRows,
       !dayRows.length && h('div', { class: 'muted' }, state.type ? 'Nothing of this type on this day.' : 'Nothing planned. Add something below.'),
       billSummary(state.month),
