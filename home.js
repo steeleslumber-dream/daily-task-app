@@ -17,7 +17,7 @@ async function finishChore(chore) {
 }
 
 function editChore(chore) {
-  const c = chore || { title: '', repeat: 'weekly', next_due: today(), assignee: state.user.id, rotate: state.members.length > 1 };
+  const c = chore || { title: '', repeat: 'weekly', next_due: today(), assignee: state.user.id, rotate: state.members.length > 1, notify: false };
   const title = h('input', { value: c.title, maxlength: 200, required: true, placeholder: 'Take out the trash' });
   const repeat = h('select', {}, Object.entries(EVERY).map(([k, v]) => h('option', { value: k }, v)));
   repeat.value = c.repeat;
@@ -26,9 +26,14 @@ function editChore(chore) {
   who.value = c.assignee || '';
   const rotate = h('input', { type: 'checkbox' });
   rotate.checked = c.rotate;
+  const at = h('input', { type: 'time', value: (c.remind_time || '09:00').slice(0, 5) });
+  const atField = h('label', { class: 'field' }, 'Remind at', at);
+  const notify = h('input', { type: 'checkbox', onchange: () => { atField.hidden = !notify.checked; } });
+  notify.checked = !!c.notify;
+  atField.hidden = !notify.checked;
   const d = sheet(h('form', { onsubmit: async (e) => {
     e.preventDefault();
-    const row = { title: title.value.trim(), repeat: repeat.value, next_due: due.value, assignee: who.value || null, rotate: rotate.checked };
+    const row = { title: title.value.trim(), repeat: repeat.value, next_due: due.value, assignee: who.value || null, rotate: rotate.checked, notify: notify.checked, remind_time: at.value || '09:00' };
     await run(chore ? db.from('chores').update(row).eq('id', chore.id) : db.from('chores').insert(row));
     d.close(); await reloadTable('chores');
   } },
@@ -38,6 +43,8 @@ function editChore(chore) {
     h('label', { class: 'field' }, 'Next due', due),
     h('label', { class: 'field' }, 'Whose turn', who),
     h('label', { class: 'check-line' }, h('span', {}, rotate, ' Take turns each time')),
+    h('label', { class: 'check-line' }, h('span', {}, notify, ' Send a notification')),
+    atField,
     h('button', { class: 'primary' }, 'Save'),
     h('button', { type: 'button', class: 'secondary', onclick: () => d.close() }, 'Cancel'),
     chore && h('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -51,7 +58,7 @@ function choreRow(c) {
   return h('div', { class: late ? 'row late' : 'row' },
     h('button', { class: 'check', style: 'color:var(--accent);--c:var(--accent)', 'aria-label': `Mark ${c.title} done`, onclick: () => finishChore(c) }, h('span', {})),
     h('button', { class: 'line-body', onclick: () => editChore(c) }, h('span', { class: 'title' }, c.title),
-      h('small', {}, [when, c.assignee ? nameOf(c.assignee) : 'Either of us', EVERY[c.repeat]].join(' · '))));
+      h('small', {}, [when, c.assignee ? nameOf(c.assignee) : 'Either of us', EVERY[c.repeat], c.notify && '🔔 ' + new Date(`2000-01-01T${c.remind_time || '09:00'}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })].filter(Boolean).join(' · '))));
 }
 function choresBody() {
   const sorted = [...state.chores].sort((a, b) => a.next_due.localeCompare(b.next_due));
