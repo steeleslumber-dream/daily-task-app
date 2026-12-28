@@ -500,16 +500,17 @@ function editItem(item) {
   const remind = h('select', {}, [[0, 'On the day only'], [1, '1 day before'], [3, '3 days before'], [7, '1 week before']].map(([v, label]) => h('option', { value: v }, label)));
   remind.value = String(item.remind_days || 0);
   const payUrl = h('input', { type: 'url', pattern: 'https://.*', maxlength: 500, placeholder: 'https://', value: item.pay_url || '' });
-  const note = h('input', { maxlength: 500, placeholder: 'No account or card numbers', value: item.note || '' });
+  const note = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'Details, directions, what to bring…' });
+  note.value = item.note || '';
   const billFields = h('div', { class: 'push' },
     splitter?.el,
     h('label', { class: 'field' }, 'Category', category),
     h('label', {}, autopay, ' Paid automatically (autopay)'),
     h('label', { class: 'field' }, 'Remind me', remind),
-    h('label', { class: 'field' }, 'Payment website', payUrl),
-    h('label', { class: 'field' }, 'Note', note));
+    h('label', { class: 'field' }, 'Payment website', payUrl));
   function sync() {
     billFields.hidden = amountField.hidden = kind.value !== 'bill';
+    note.placeholder = kind.value === 'bill' ? 'No account or card numbers' : 'Details, directions, what to bring…';
     splitter?.sync();
     payUrl.disabled = kind.value !== 'bill';
     date.required = !!repeat.value || !!KINDS[kind.value]?.icon;
@@ -521,13 +522,13 @@ function editItem(item) {
   const d = sheet(h('form', { onsubmit: async (e) => {
     e.preventDefault();
     if (!title.value.trim()) return;
-    const change = { title: title.value.trim(), space_id: where.value };
+    const change = { title: title.value.trim(), space_id: where.value, note: note.value.trim() || null };
     if (isTask) Object.assign(change, { due_date: date.value || null, due_time: time.value || null, repeat: repeat.value || null, kind: kind.value || null, is_event: !!KINDS[kind.value]?.icon, end_date: kind.value === 'vacation' && date.value && end.value >= date.value ? end.value : null,
       amount: kind.value === 'bill' && amount.value !== '' ? Number(amount.value) : null, assigned_to: whoField.hidden ? null : who.value || null });
     if (isTask) {
       const bill = change.kind === 'bill';
       Object.assign(change, { category: bill ? category.value || null : null, autopay: bill && autopay.checked, remind_days: bill ? Number(remind.value) : 0,
-        pay_url: bill ? safeUrl(payUrl.value.trim()) : null, note: bill ? note.value.trim() || null : null });
+        pay_url: bill ? safeUrl(payUrl.value.trim()) : null });
     }
     if (change.is_event) change.done_at = null;
     if (splitter) {
@@ -542,6 +543,7 @@ function editItem(item) {
     h('h2', {}, !item.id ? 'New bill' : item.kind === 'bill' ? 'Edit bill' : isTask ? 'Edit task' : 'Edit item'),
     h('label', { class: 'field' }, 'Title', title),
     h('label', { class: 'field' }, 'List', where),
+    h('label', { class: 'field' }, 'Notes', note),
     isTask && h('label', { class: 'field' }, 'Type', kind),
     isTask && amountField,
     isTask && whoField,
@@ -633,7 +635,7 @@ function row(item, extra, preview, canSnooze) {
     fixed ? h('div', { class: 'check mark', 'aria-hidden': 'true' }, item.is_event ? KINDS[item.kind]?.icon || '♥' : '↻')
       : h('button', { class: 'check', 'aria-label': (done ? 'Undo ' : 'Complete ') + item.title, onclick: () => toggle(item) }, h('span', {}, done ? '✓' : '')),
     h('button', { class: 'body', 'aria-label': 'Edit ' + item.title, onclick: () => editItem(item) },
-      h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta)),
+      h('span', { class: 'title' }, item.title), meta && h('span', { class: 'meta' }, meta), item.note && h('span', { class: 'note' }, item.note)),
     canSnooze && !done && h('button', { class: 'star', 'aria-label': 'Snooze to tomorrow: ' + item.title, onclick: () => snooze(item, 1) }, '⏭︎'),
     s.kind === 'grocery' && h('button', { class: favoriteOf(s.id, item.title) ? 'star on' : 'star', 'aria-pressed': String(!!favoriteOf(s.id, item.title)),
       'aria-label': 'Favorite: ' + item.title, onclick: () => toggleFavorite(item) }, favoriteOf(s.id, item.title) ? '★' : '☆'),

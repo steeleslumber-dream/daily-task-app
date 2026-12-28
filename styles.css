@@ -257,3 +257,6 @@ header.compact h1{margin:0;font-size:24px}
 /* six tabs have to fit on a phone */
 @media (max-width:899px){.tabs{gap:4px}.tab{min-width:0;padding:0;font-size:12px}}
 @media (max-width:359px){.tabs{gap:2px}.tab{font-size:9.5px;letter-spacing:-.03em}}
+
+/* a two-line peek at an item's notes */
+.row .note{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;overflow-wrap:anywhere;font-size:12px;font-weight:600;color:var(--muted);margin-top:2px}
