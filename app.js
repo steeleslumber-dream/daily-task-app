@@ -698,12 +698,16 @@ function weekAhead(tasks, events) {
 
 function todayView() {
   const t = today();
-  if (state.filter !== 'all' && !taskSpaces().some((s) => s.id === state.filter)) state.filter = 'all';
+  // One button per name: yours and your partner's "Work" count as the same filter.
+  const filters = [...new Set(taskSpaces().map((s) => s.name))].map((n) => taskSpaces().find((s) => s.name === n && s.owner_id === state.user.id) || taskSpaces().find((s) => s.name === n));
+  const filterName = (id) => taskSpaces().find((s) => s.id === id)?.name;
+  const inFilter = (i) => state.filter === 'all' || spaceOf(i)?.name === filterName(state.filter);
+  if (state.filter !== 'all' && !filters.some((s) => s.id === state.filter)) state.filter = filters.find((s) => s.name === filterName(state.filter))?.id || 'all';
   const all = state.items.filter(isTaskItem);
   const tasks = all.filter((i) => !i.is_event), events = all.filter((i) => i.is_event);
   const current = tasks.filter((i) => i.done_at ? iso(new Date(i.done_at)) === t : !dueOn(i) || dueOn(i) <= t);
   if (state.who && !state.members.some((m) => m.user_id === state.who)) state.who = '';
-  const shown = current.filter((i) => (state.filter === 'all' || i.space_id === state.filter) && (!state.who || i.assigned_to === state.who));
+  const shown = current.filter((i) => inFilter(i) && (!state.who || i.assigned_to === state.who));
   const open = shown.filter((i) => !i.done_at).sort(byStarThenWhen);
   const done = shown.filter((i) => i.done_at);
   // The ring and the plans cover the whole day, whichever task filter is picked.
@@ -716,7 +720,7 @@ function todayView() {
       h('circle', { class: 'track', cx: 44, cy: 44, r: 36 }),
       h('circle', { class: 'fill', cx: 44, cy: 44, r: 36, 'stroke-dasharray': `${pct * c} ${c}`, transform: 'rotate(-90 44 44)', opacity: pct ? 1 : 0 })),
     h('b', {}, Math.round(pct * 100) + '%'));
-  const count = (id) => current.filter((i) => !i.done_at && (id === 'all' || i.space_id === id)).length;
+  const count = (id) => current.filter((i) => !i.done_at && (id === 'all' || spaceOf(i)?.name === filterName(id))).length;
   const alerts = dashboardAlerts(tasks, events);
   const week = weekAhead(tasks, events);
   const lists = listSpaces();
@@ -736,7 +740,7 @@ function todayView() {
       !plans.length && h('div', { class: 'muted' }, 'No events today.')), h('div', { class: 'col' },
       h('h2', {}, 'Tasks'),
       h('nav', { class: 'pills', 'aria-label': 'Filter tasks' },
-        [{ id: 'all', label: 'All' }, ...taskSpaces().map((s) => ({ id: s.id, label: spaceLabel(s) }))]
+        [{ id: 'all', label: 'All' }, ...filters.map((s) => ({ id: s.id, label: s.name }))]
           .map((p) => pill(`${p.label} ${count(p.id)}`, state.filter === p.id, () => { state.filter = p.id; render(); }))),
       state.members.length > 1 && h('label', { class: 'field' }, whoSelect),
       open.map((i) => row(i, i.due_date && i.due_date < t ? `From ${niceDay(i.due_date)}` : null, false, true)),
