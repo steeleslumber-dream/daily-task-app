@@ -724,7 +724,8 @@ function todayView() {
   whoSelect.value = state.who;
   return {
     title: 'Today', sub: `${finished} of ${current.length} tasks done`, ring,
-    body: [h('div', { class: 'scroll columns' }, h('div', { class: 'col' },
+    body: [h('div', { class: 'scroll columns dash' }, h('div', { class: 'col' },
+      h('h2', { class: 'wide' }, 'Right now'),
       // Official weather warnings stay on top; everything else sits under the forecast.
       alerts.slice(0, weather.alerts.length),
       weatherCard(),

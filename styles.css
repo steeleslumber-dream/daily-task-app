@@ -206,6 +206,7 @@ header.compact h1{margin:0;font-size:24px}
 
 /* wide screens */
 .col{display:contents}
+.wide{display:none}
 .days em,.days small{display:none}
 @media (min-width:900px){
   #app{position:relative;max-width:1440px;padding:24px 24px 18px 224px}
@@ -233,4 +234,14 @@ header.compact h1{margin:0;font-size:24px}
 @media (min-width:1200px){
   .scroll.columns:not(.calpage){grid-template-columns:repeat(3,minmax(0,1fr))}
   .scroll.calpage{grid-template-columns:minmax(0,1fr) 380px}
+}
+/* Today on a wide screen: three panels of the same height, headings on one line. */
+@media (min-width:900px){
+  .wide{display:block}
+  .scroll.dash{align-content:stretch;align-items:stretch;gap:16px}
+  .dash>.col{padding:18px;gap:12px;border-radius:26px;border:1px solid var(--line);background:var(--chip)}
+  .dash h2{line-height:28px}
+  .dash h2:not(:first-child){margin-top:10px}
+  .dash .col>.muted{padding:18px;border-radius:22px;border:1px dashed var(--line);text-align:center}
+  .dash .pill{flex:1 1 0;padding:0 6px}
 }
